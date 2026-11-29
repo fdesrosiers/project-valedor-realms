@@ -7,11 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
-
 	"realm/internal/game"
 	"realm/internal/protocol"
+
+	"github.com/coder/websocket"
 )
 
 var (
@@ -54,14 +53,18 @@ func Handler(g *game.Game) http.HandlerFunc {
 		defer cancel()
 
 		// The first message must be a join.
-		var hello protocol.ClientMessage
-		if err := wsjson.Read(ctx, ws, &hello); err != nil || hello.Type != protocol.TypeJoin {
+		_, raw, err := ws.Read(ctx)
+		if err != nil {
+			return
+		}
+		msg, err := protocol.DecodeClient(raw)
+		join, ok := msg.(*protocol.Join)
+		if err != nil || !ok {
 			ws.Close(websocket.StatusPolicyViolation, "expected join")
 			return
 		}
-
 		c := &conn{out: make(chan []byte, sendBuffer)}
-		id, err := g.Join(hello.Name, c)
+		id, err := g.Join(join.Name, c)
 		if err != nil {
 			log.Printf("join: %v", err)
 			ws.Close(websocket.StatusTryAgainLater, "server unavailable")
@@ -72,15 +75,20 @@ func Handler(g *game.Game) http.HandlerFunc {
 		go writeLoop(ctx, ws, c.out)
 
 		for {
-			var msg protocol.ClientMessage
-			if err := wsjson.Read(ctx, ws, &msg); err != nil {
+			_, raw, err := ws.Read(ctx)
+			if err != nil {
 				return // disconnected
 			}
-			switch msg.Type {
-			case protocol.TypeInput:
-				g.Input(id, msg.DX, msg.DY)
+			msg, err := protocol.DecodeClient(raw)
+			if err != nil {
+				log.Printf("%s: %v", id, err)
+				continue // a bad message is not a reason to kick the player
+			}
+			switch m := msg.(type) {
+			case *protocol.Input:
+				g.Input(id, m.DX, m.DY)
 			default:
-				log.Printf("%s: unknown message type %q", id, msg.Type)
+				log.Printf("%s: unexpected message %T", id, m)
 			}
 		}
 	}

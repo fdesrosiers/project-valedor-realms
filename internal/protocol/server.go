@@ -1,16 +1,16 @@
 // Package protocol defines the JSON messages exchanged over the WebSocket.
 //
-// Client -> server:
+// Client -> server messages (client.go) use an envelope:
 //
-//	{"type":"join","name":"Papa"}           first message, exactly once
-//	{"type":"input","dx":1,"dy":0}          movement intent, sent when it changes
+//	{"type":"join","data":{"name":"Papa"}}
+//	{"type":"input","data":{"dx":1,"dy":0}}
 //
-// Server -> client:
+// Server -> client messages (this file) are flat:
 //
-//	{"type":"welcome","id":"p1","tickRate":20,"map":{...}}   reply to join
-//	{"type":"state","tick":42,"players":[...]}               every tick
-//
-// JSON is fine for now; switch to MessagePack/Protobuf only if bandwidth matters.
+//	{"type":"welcome","id":"p1","tickRate":20,"map":{...}}
+//	{"type":"state","tick":42,"players":[...],"monsters":[...]}
+//	{"type":"player_joined","id":"p2","name":"Fiston"}
+//	{"type":"player_left","id":"p2","name":"Fiston"}
 package protocol
 
 const (
@@ -21,14 +21,6 @@ const (
 	TypePlayerJoined = "player_joined"
 	TypePlayerLeft   = "player_left"
 )
-
-// ClientMessage is a union of all client->server messages, discriminated by Type.
-type ClientMessage struct {
-	Type string  `json:"type"`
-	Name string  `json:"name,omitempty"`
-	DX   float64 `json:"dx,omitempty"`
-	DY   float64 `json:"dy,omitempty"`
-}
 
 type Welcome struct {
 	Type     string  `json:"type"`

@@ -33,7 +33,7 @@ func _process(delta: float) -> void:
 	match ws.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
 			if not joined:
-				_send({"type": "join", "name": player_name})
+				_send("join", {"name": player_name})
 				joined = true
 			while ws.get_available_packet_count() > 0:
 				_handle(ws.get_packet().get_string_from_utf8())
@@ -59,12 +59,11 @@ func _send_input() -> void:
 		float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)))
 	if dir != last_input:   # only send when intent changes
 		last_input = dir
-		_send({"type": "input", "dx": dir.x, "dy": dir.y})
+		_send("input", {"dx": dir.x, "dy": dir.y})
 
 
-func _send(msg: Dictionary) -> void:
-	ws.send_text(JSON.stringify(msg))
-
+func _send(type: String, data: Dictionary = {}) -> void:
+	ws.send_text(JSON.stringify({"type": type, "data": data}))
 
 func _handle(text: String) -> void:
 	var msg = JSON.parse_string(text)
