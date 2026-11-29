@@ -1,0 +1,17 @@
+# Go build output
+/bin/
+*.test
+*.out
+
+# Godot cache (regenerated automatically)
+client/.godot/
+*.import
+*.uid
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
