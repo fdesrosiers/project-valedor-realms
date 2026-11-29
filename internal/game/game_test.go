@@ -180,3 +180,80 @@ func TestJoin_AfterLoopStopped_ReturnsErrGameStopped(t *testing.T) {
 		t.Errorf("id = %q, want empty", id)
 	}
 }
+
+// ofType returns every player event of the given type this client received.
+func (f *fakeSender) ofType(t *testing.T, typ string) []protocol.PlayerEvent {
+	t.Helper()
+	var out []protocol.PlayerEvent
+	for _, m := range f.msgs {
+		var head struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(m, &head); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if head.Type != typ {
+			continue
+		}
+		var ev protocol.PlayerEvent
+		if err := json.Unmarshal(m, &ev); err != nil {
+			t.Fatalf("decode event: %v", err)
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
+func TestJoin_NotifiesOtherPlayers(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	papa := &fakeSender{}
+	join(g, "Papa", papa)
+
+	// Act
+	fistonID := join(g, "Fiston", &fakeSender{})
+
+	// Assert
+	events := papa.ofType(t, protocol.TypePlayerJoined)
+	if len(events) != 1 {
+		t.Fatalf("papa got %d player_joined events, want 1", len(events))
+	}
+	if events[0].ID != string(fistonID) || events[0].Name != "Fiston" {
+		t.Errorf("event = %+v, want id %s and name Fiston", events[0], fistonID)
+	}
+}
+
+func TestJoin_NewPlayerDoesNotReceiveOwnJoinEvent(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	join(g, "Papa", &fakeSender{})
+	fiston := &fakeSender{}
+
+	// Act
+	join(g, "Fiston", fiston)
+
+	// Assert
+	if events := fiston.ofType(t, protocol.TypePlayerJoined); len(events) != 0 {
+		t.Errorf("fiston got %d player_joined events, want 0", len(events))
+	}
+}
+
+func TestLeave_NotifiesRemainingPlayers(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	papa := &fakeSender{}
+	join(g, "Papa", papa)
+	fistonID := join(g, "Fiston", &fakeSender{})
+
+	// Act
+	g.handle(leaveCmd{id: fistonID})
+
+	// Assert
+	events := papa.ofType(t, protocol.TypePlayerLeft)
+	if len(events) != 1 {
+		t.Fatalf("papa got %d player_left events, want 1", len(events))
+	}
+	if events[0].Name != "Fiston" {
+		t.Errorf("name = %q, want Fiston", events[0].Name)
+	}
+}

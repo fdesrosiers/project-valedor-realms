@@ -112,24 +112,9 @@ func (g *Game) submit(c command) bool {
 func (g *Game) handle(c command) {
 	switch c := c.(type) {
 	case joinCmd:
-		g.nextID++
-		id := world.PlayerID(fmt.Sprintf("p%d", g.nextID))
-		name := c.name
-		if name == "" {
-			name = fmt.Sprintf("Hero %d", g.nextID)
-		}
-		if _, err := g.world.Join(id, name); err != nil {
-			c.reply <- joinResult{err: fmt.Errorf("join %q: %w", name, err)}
-			return
-		}
-		g.clients[id] = c.sender
-		c.sender.Send(g.welcome(id))
-		c.reply <- joinResult{id: id}
-		log.Printf("%s joined as %q", id, name)
+		g.handleJoin(c)
 	case leaveCmd:
-		g.world.Leave(c.id)
-		delete(g.clients, c.id)
-		log.Printf("%s left", c.id)
+		g.handleLeave(c)
 	case inputCmd:
 		g.world.SetInput(c.id, world.Vec2{X: c.dx, Y: c.dy})
 	}
@@ -138,9 +123,7 @@ func (g *Game) handle(c command) {
 func (g *Game) step() {
 	g.world.Tick(1.0 / float64(g.tickRate))
 	msg := encodeState(g.world.Snapshot())
-	for _, s := range g.clients {
-		s.Send(msg) // dropped if the client is too slow; next snapshot replaces it
-	}
+	g.broadcast(msg, "")
 }
 
 func (g *Game) welcome(id world.PlayerID) []byte {
@@ -167,4 +150,56 @@ func mustJSON(v any) []byte {
 		panic(err) // only fails on programmer error (unsupported types)
 	}
 	return b
+}
+
+func (g *Game) broadcast(msg []byte, except world.PlayerID) {
+	for id, s := range g.clients {
+		if id == except {
+			continue
+		}
+		s.Send(msg)
+	}
+}
+
+func (g *Game) handleJoin(c joinCmd) {
+	g.nextID++
+	id := world.PlayerID(fmt.Sprintf("p%d", g.nextID))
+	name := c.name
+	if name == "" {
+		name = fmt.Sprintf("Hero %d", g.nextID)
+	}
+	if _, err := g.world.Join(id, name); err != nil {
+		c.reply <- joinResult{err: fmt.Errorf("join %q: %w", name, err)}
+		return
+	}
+	g.clients[id] = c.sender
+
+	msg := mustJSON(protocol.PlayerEvent{
+		Type: protocol.TypePlayerJoined,
+		ID:   string(id),
+		Name: name,
+	})
+
+	g.broadcast(msg, id)
+
+	c.sender.Send(g.welcome(id))
+	c.reply <- joinResult{id: id}
+	log.Printf("%s joined as %q", id, name)
+}
+
+func (g *Game) handleLeave(c leaveCmd) {
+	player, ok := g.world.Player(c.id)
+
+	g.world.Leave(c.id)
+	delete(g.clients, c.id)
+
+	if ok {
+		msg := mustJSON(protocol.PlayerEvent{
+			Type: protocol.TypePlayerLeft,
+			ID:   string(c.id),
+			Name: player.Name,
+		})
+		g.broadcast(msg, "")
+		log.Printf("%s left", c.id)
+	}
 }

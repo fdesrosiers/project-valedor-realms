@@ -14,10 +14,12 @@
 package protocol
 
 const (
-	TypeJoin    = "join"
-	TypeInput   = "input"
-	TypeWelcome = "welcome"
-	TypeState   = "state"
+	TypeJoin         = "join"
+	TypeInput        = "input"
+	TypeWelcome      = "welcome"
+	TypeState        = "state"
+	TypePlayerJoined = "player_joined"
+	TypePlayerLeft   = "player_left"
 )
 
 // ClientMessage is a union of all client->server messages, discriminated by Type.
@@ -33,6 +35,12 @@ type Welcome struct {
 	ID       string  `json:"id"`
 	TickRate int     `json:"tickRate"`
 	Map      MapInfo `json:"map"`
+}
+
+type PlayerEvent struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
 }
 
 type MapInfo struct {

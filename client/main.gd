@@ -1,6 +1,7 @@
 extends Node2D
 ## Walking-skeleton client: connects, sends movement intent, draws the
 ## server's state. The server is the authority; we only render and smooth.
+@onready var notices: VBoxContainer = $UI/Notices
 
 const TILE := 32.0          # pixels per tile
 const SMOOTHING := 15.0     # higher = snappier interpolation toward server position
@@ -72,6 +73,10 @@ func _handle(text: String) -> void:
 			map_size = Vector2i(int(msg.map.width), int(msg.map.height))
 			walls = msg.map.walls
 			print("Joined as ", my_id)
+		"player_joined":
+			_show_notice("%s has joined" % msg.name)
+		"player_left":
+			_show_notice("%s has left" % msg.name)
 		"state":
 			var seen := {}
 			for s in msg.players:
@@ -101,3 +106,12 @@ func _draw() -> void:
 		if id == my_id:
 			draw_rect(Rect2(top_left, size), Color.WHITE, false, 2.0)
 		draw_string(ThemeDB.fallback_font, top_left + Vector2(0, -4), p.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+
+func _show_notice(text: String) -> void:
+	var label := Label.new()
+	label.text = text
+	notices.add_child(label)
+
+	await get_tree().create_timer(4.0).timeout
+
+	label.queue_free()
