@@ -1,6 +1,7 @@
 package world
 
 import (
+	"errors"
 	"math"
 	"testing"
 )
@@ -247,5 +248,164 @@ func TestSnapshot_IncludesPlayerHealth(t *testing.T) {
 	if snap.Players[0].HP != PlayerMaxHP || snap.Players[0].MaxHP != PlayerMaxHP {
 		t.Errorf("snapshot hp = %d/%d, want %d/%d",
 			snap.Players[0].HP, snap.Players[0].MaxHP, PlayerMaxHP, PlayerMaxHP)
+	}
+}
+
+// newCombatWorld returns a world with Papa at (1.5, 1.5) and a wolf at wolfPos.
+func newCombatWorld(t *testing.T, wolfPos Vec2, wolfHP int) (*World, EntityID) {
+	t.Helper()
+	w := newTestWorld(t,
+		"########",
+		"#......#",
+		"########")
+	w.Join("p1", "Papa")
+	wolf := w.SpawnMonster("wolf", "Wolf", wolfPos, wolfHP)
+	return w, wolf
+}
+
+func monsterHP(t *testing.T, w *World, id EntityID) int {
+	t.Helper()
+	for _, m := range w.Snapshot().Monsters {
+		if m.ID == id {
+			return m.HP
+		}
+	}
+	t.Fatalf("monster %s not in snapshot", id)
+	return 0
+}
+
+func TestAttack_InRange_DealsDamage(t *testing.T) {
+	// Arrange
+	w, wolf := newCombatWorld(t, Vec2{2.5, 1.5}, 50)
+
+	// Act
+	err := w.Attack("p1", wolf)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if hp := monsterHP(t, w, wolf); hp != 50-AttackDamage {
+		t.Errorf("wolf hp = %d, want %d", hp, 50-AttackDamage)
+	}
+}
+
+func TestAttack_OutOfRange_ReturnsErrOutOfRange(t *testing.T) {
+	// Arrange
+	w, wolf := newCombatWorld(t, Vec2{5.5, 1.5}, 50)
+
+	// Act
+	err := w.Attack("p1", wolf)
+
+	// Assert
+	if !errors.Is(err, ErrOutOfRange) {
+		t.Errorf("err = %v, want ErrOutOfRange", err)
+	}
+	if hp := monsterHP(t, w, wolf); hp != 50 {
+		t.Errorf("wolf hp = %d, want 50 (no damage)", hp)
+	}
+}
+
+func TestAttack_TwiceImmediately_SecondReturnsErrOnCooldown(t *testing.T) {
+	// Arrange
+	w, wolf := newCombatWorld(t, Vec2{2.5, 1.5}, 50)
+	w.Attack("p1", wolf)
+
+	// Act
+	err := w.Attack("p1", wolf)
+
+	// Assert
+	if !errors.Is(err, ErrOnCooldown) {
+		t.Errorf("err = %v, want ErrOnCooldown", err)
+	}
+	if hp := monsterHP(t, w, wolf); hp != 50-AttackDamage {
+		t.Errorf("wolf hp = %d, want %d (only one hit)", hp, 50-AttackDamage)
+	}
+}
+
+func TestAttack_AfterCooldown_DealsDamageAgain(t *testing.T) {
+	// Arrange
+	w, wolf := newCombatWorld(t, Vec2{2.5, 1.5}, 50)
+	w.Attack("p1", wolf)
+	w.Tick(AttackCooldown)
+
+	// Act
+	err := w.Attack("p1", wolf)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if hp := monsterHP(t, w, wolf); hp != 50-2*AttackDamage {
+		t.Errorf("wolf hp = %d, want %d", hp, 50-2*AttackDamage)
+	}
+}
+
+func TestAttack_UnknownTarget_ReturnsErrTargetNotFound(t *testing.T) {
+	// Arrange
+	w, _ := newCombatWorld(t, Vec2{2.5, 1.5}, 50)
+
+	// Act
+	err := w.Attack("p1", "m999")
+
+	// Assert
+	if !errors.Is(err, ErrTargetNotFound) {
+		t.Errorf("err = %v, want ErrTargetNotFound", err)
+	}
+}
+
+func TestAttack_KillingBlow_RemovesMonsterFromSnapshot(t *testing.T) {
+	// Arrange
+	w, wolf := newCombatWorld(t, Vec2{2.5, 1.5}, AttackDamage)
+
+	// Act
+	w.Attack("p1", wolf)
+
+	// Assert
+	if n := len(w.Snapshot().Monsters); n != 0 {
+		t.Errorf("snapshot has %d monsters, want 0 (wolf is dead)", n)
+	}
+}
+
+func TestAttack_DeadMonster_ReturnsErrTargetNotFound(t *testing.T) {
+	// Arrange
+	w, wolf := newCombatWorld(t, Vec2{2.5, 1.5}, AttackDamage)
+	w.Attack("p1", wolf)
+	w.Tick(AttackCooldown)
+
+	// Act
+	err := w.Attack("p1", wolf)
+
+	// Assert
+	if !errors.Is(err, ErrTargetNotFound) {
+		t.Errorf("err = %v, want ErrTargetNotFound", err)
+	}
+}
+
+func TestTick_DeadMonsterRespawnsAfterDelay(t *testing.T) {
+	// Arrange
+	w, wolf := newCombatWorld(t, Vec2{2.5, 1.5}, AttackDamage)
+	w.Attack("p1", wolf)
+
+	// Act
+	w.Tick(MonsterRespawnDelay)
+
+	// Assert
+	if hp := monsterHP(t, w, wolf); hp != AttackDamage {
+		t.Errorf("wolf hp = %d, want full health %d", hp, AttackDamage)
+	}
+}
+
+func TestTick_DeadMonsterStaysDeadBeforeDelay(t *testing.T) {
+	// Arrange
+	w, wolf := newCombatWorld(t, Vec2{2.5, 1.5}, AttackDamage)
+	w.Attack("p1", wolf)
+
+	// Act
+	w.Tick(MonsterRespawnDelay - 1)
+
+	// Assert
+	if n := len(w.Snapshot().Monsters); n != 0 {
+		t.Errorf("snapshot has %d monsters, want 0 (still dead)", n)
 	}
 }

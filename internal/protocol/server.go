@@ -20,6 +20,7 @@ const (
 	TypeState        = "state"
 	TypePlayerJoined = "player_joined"
 	TypePlayerLeft   = "player_left"
+	TypeAttack       = "attack"
 )
 
 type Welcome struct {

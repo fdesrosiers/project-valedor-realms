@@ -9,6 +9,7 @@ import (
 
 	"realm/internal/game"
 	"realm/internal/protocol"
+	"realm/internal/world"
 
 	"github.com/coder/websocket"
 )
@@ -87,6 +88,8 @@ func Handler(g *game.Game) http.HandlerFunc {
 			switch m := msg.(type) {
 			case *protocol.Input:
 				g.Input(id, m.DX, m.DY)
+			case *protocol.Attack:
+				g.Attack(id, world.EntityID(m.Target))
 			default:
 				log.Printf("%s: unexpected message %T", id, m)
 			}

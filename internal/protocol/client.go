@@ -25,6 +25,11 @@ type Envelope struct {
 	Data json.RawMessage `json:"data"`
 }
 
+// Attack asks to hit a target (a monster ID like "m1").
+type Attack struct {
+	Target string `json:"target"`
+}
+
 // Join is the first message a client sends, exactly once.
 type Join struct {
 	Name string `json:"name"`
@@ -38,8 +43,9 @@ type Input struct {
 
 // registry maps a message type to a function creating an empty struct for it.
 var registry = map[string]func() any{
-	TypeJoin:  func() any { return &Join{} },
-	TypeInput: func() any { return &Input{} },
+	TypeJoin:   func() any { return &Join{} },
+	TypeInput:  func() any { return &Input{} },
+	TypeAttack: func() any { return &Attack{} },
 }
 
 // DecodeClient parses a raw client message and returns a pointer to the

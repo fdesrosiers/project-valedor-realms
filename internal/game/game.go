@@ -45,6 +45,10 @@ type inputCmd struct {
 	dx, dy float64
 }
 
+type attackCmd struct {
+	id, target world.EntityID
+}
+
 type Game struct {
 	world    *world.World
 	tickRate int
@@ -100,6 +104,8 @@ func (g *Game) Join(name string, s Sender) (world.EntityID, error) {
 func (g *Game) Leave(id world.EntityID)                 { g.submit(leaveCmd{id: id}) }
 func (g *Game) Input(id world.EntityID, dx, dy float64) { g.submit(inputCmd{id: id, dx: dx, dy: dy}) }
 
+func (g *Game) Attack(id, target world.EntityID) { g.submit(attackCmd{id: id, target: target}) }
+
 func (g *Game) submit(c command) bool {
 	select {
 	case g.cmds <- c:
@@ -117,6 +123,8 @@ func (g *Game) handle(c command) {
 		g.handleLeave(c)
 	case inputCmd:
 		g.world.SetInput(c.id, world.Vec2{X: c.dx, Y: c.dy})
+	case attackCmd:
+		g.handleAttack(c)
 	}
 }
 
@@ -215,5 +223,11 @@ func (g *Game) handleLeave(c leaveCmd) {
 		})
 		g.broadcast(msg, "")
 		log.Printf("%s left", c.id)
+	}
+}
+
+func (g *Game) handleAttack(c attackCmd) {
+	if err := g.world.Attack(c.id, c.target); err != nil {
+		log.Printf("%s attack %s: %v", c.id, c.target, err)
 	}
 }

@@ -86,3 +86,23 @@ func TestDecodeClient_MalformedJSON_ReturnsError(t *testing.T) {
 		t.Error("expected an error for malformed JSON")
 	}
 }
+
+func TestDecodeClient_Attack_ReturnsAttackWithTarget(t *testing.T) {
+	// Arrange
+	raw := []byte(`{"type":"attack","data":{"target":"m1"}}`)
+
+	// Act
+	msg, err := DecodeClient(raw)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	attack, ok := msg.(*Attack)
+	if !ok {
+		t.Fatalf("msg is %T, want *Attack", msg)
+	}
+	if attack.Target != "m1" {
+		t.Errorf("target = %q, want m1", attack.Target)
+	}
+}

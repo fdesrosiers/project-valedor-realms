@@ -18,6 +18,7 @@ var walls: Array = []
 var players := {}           # id -> {name, color, pos, target}
 var last_input := Vector2.ZERO
 var monsters := {}
+var target_id := ""         # the monster we have selected ("" = none)
 
 @onready var camera: Camera2D = $Camera2D
 
@@ -50,6 +51,8 @@ func _process(delta: float) -> void:
 
 	if players.has(my_id):
 		camera.position = players[my_id].pos * TILE
+	if target_id != "" and not monsters.has(target_id):
+		target_id = ""
 	queue_redraw()
 
 
@@ -93,6 +96,8 @@ func _draw() -> void:
 	# Monsters first, so players are drawn on top
 	for id in monsters:
 		_draw_entity(monsters[id], false)
+		if id == target_id:
+			_draw_outline(monsters[id], Color.YELLOW)
 	for id in players:
 		_draw_entity(players[id], id == my_id)
 
@@ -139,3 +144,22 @@ func _draw_health_bar(top_left: Vector2, width: float, hp: int, max_hp: int) -> 
 	draw_rect(Rect2(bar_pos, Vector2(width, 4)), Color("#400000"))       # background: missing health
 	var ratio := clampf(float(hp) / float(max_hp), 0.0, 1.0)
 	draw_rect(Rect2(bar_pos, Vector2(width * ratio, 4)), Color("#3cb44b")) # green: remaining health
+	
+func _unhandled_input(event: InputEvent) -> void:
+	# Left click: select the monster under the mouse (or nothing)
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		target_id = _monster_at(get_global_mouse_position() / TILE)
+	# Key 1: attack the current target
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_1:
+		if target_id != "":
+			_send("attack", {"target": target_id})
+			
+func _monster_at(world_pos: Vector2) -> String:
+	for id in monsters:
+		if monsters[id].pos.distance_to(world_pos) <= 0.6:
+			return id
+	return ""
+	
+func _draw_outline(e: Dictionary, color: Color) -> void:
+	var size := Vector2(0.8, 0.8) * TILE
+	draw_rect(Rect2(e.pos * TILE - size / 2, size), color, false, 2.0)

@@ -275,3 +275,22 @@ func TestStep_StateIncludesPlayerHealth(t *testing.T) {
 			msg.Players[0].HP, msg.Players[0].MaxHP, world.PlayerMaxHP, world.PlayerMaxHP)
 	}
 }
+
+func TestAttack_MonsterHealthDropsInNextState(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	wolf := g.world.SpawnMonster("wolf", "Wolf", world.Vec2{X: 2.5, Y: 1.5}, 50)
+	client := &fakeSender{}
+	id := join(g, "Papa", client)
+	g.handle(attackCmd{id: id, target: wolf})
+
+	// Act
+	g.step()
+
+	// Assert
+	var msg protocol.State
+	client.last(t, &msg)
+	if len(msg.Monsters) != 1 || msg.Monsters[0].HP != 50-world.AttackDamage {
+		t.Errorf("monsters = %+v, want wolf with %d hp", msg.Monsters, 50-world.AttackDamage)
+	}
+}

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -12,10 +13,21 @@ const (
 	// PlayerSize is the side of a player's square hitbox, in tiles.
 	PlayerSize = 0.8
 	// DefaultSpeed is movement speed in tiles per second.
-	DefaultSpeed = 5.0
-	PlayerMaxHP  = 100
-	half         = PlayerSize / 2
-	epsilon      = 1e-6
+	DefaultSpeed        = 5.0
+	PlayerMaxHP         = 100
+	half                = PlayerSize / 2
+	epsilon             = 1e-6
+	AttackRange         = 1.5  // tiles, centre to centre
+	AttackCooldown      = 1.5  // seconds between two attacks
+	AttackDamage        = 10   // HP removed per hit
+	MonsterRespawnDelay = 10.0 // seconds before a dead monster comes back
+)
+
+var (
+	ErrAttackerNotFound = errors.New("world: attacker not found")
+	ErrTargetNotFound   = errors.New("world: target not found")
+	ErrOutOfRange       = errors.New("world: target out of range")
+	ErrOnCooldown       = errors.New("world: attack on cooldown")
 )
 
 var palette = []string{"#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#ffe119"}
@@ -31,13 +43,17 @@ type Entity struct {
 
 type Player struct {
 	Entity
-	Color string
-	input Vec2 // desired direction, length <= 1
+	Color        string
+	input        Vec2 // desired direction, length <= 1
+	nextAttackAt float64
 }
 
 type Monster struct {
 	Entity
-	Kind string // "wolf"
+	Kind      string  // "wolf"
+	spawn     Vec2    // where it respawns
+	dead      bool    // dead monsters are hidden and cannot be attacked
+	respawnAt float64 // world time when it comes back
 }
 
 // World is the authoritative simulation of one zone.
@@ -49,6 +65,7 @@ type World struct {
 	players   map[EntityID]*Player
 	monsters  map[EntityID]*Monster
 	tick      uint64
+	now       float64 // seconds of simulated time since the world started
 	nextColor int
 	nextMonID int
 }
@@ -98,6 +115,7 @@ func (w *World) SpawnMonster(kind, name string, pos Vec2, maxHP int) EntityID {
 		HP:    maxHP,
 		MaxHP: maxHP,
 		Kind:  kind,
+		spawn: pos,
 	}
 	return id
 }
@@ -116,6 +134,8 @@ func (w *World) SetInput(id EntityID, dir Vec2) bool {
 // Tick advances the simulation by dt seconds.
 func (w *World) Tick(dt float64) {
 	w.tick++
+	w.now += dt
+	w.respawnMonsters()
 	for _, p := range w.players {
 		if p.input.IsZero() {
 			continue
@@ -124,6 +144,44 @@ func (w *World) Tick(dt float64) {
 		// Resolve each axis separately so players slide along walls.
 		p.Pos = w.moveX(p.Pos, delta.X)
 		p.Pos = w.moveY(p.Pos, delta.Y)
+	}
+}
+
+// Attack makes a player hit a monster. It returns an error, and changes
+// nothing, if the attack is not allowed.
+func (w *World) Attack(attackerID, targetID EntityID) error {
+	p, ok := w.players[attackerID]
+	if !ok {
+		return ErrAttackerNotFound
+	}
+	m, ok := w.monsters[targetID]
+	if !ok || m.dead {
+		return ErrTargetNotFound
+	}
+	if w.now < p.nextAttackAt {
+		return ErrOnCooldown
+	}
+	if p.Pos.Dist(m.Pos) > AttackRange {
+		return ErrOutOfRange
+	}
+
+	p.nextAttackAt = w.now + AttackCooldown
+	m.HP -= AttackDamage
+	if m.HP <= 0 {
+		m.HP = 0
+		m.dead = true
+		m.respawnAt = w.now + MonsterRespawnDelay
+	}
+	return nil
+}
+
+func (w *World) respawnMonsters() {
+	for _, m := range w.monsters {
+		if m.dead && w.now >= m.respawnAt {
+			m.dead = false
+			m.HP = m.MaxHP
+			m.Pos = m.spawn
+		}
 	}
 }
 
@@ -233,6 +291,9 @@ func (w *World) Snapshot() Snapshot {
 		s.Players = append(s.Players, playerState(p))
 	}
 	for _, m := range w.monsters {
+		if m.dead {
+			continue
+		}
 		s.Monsters = append(s.Monsters, monsterState(m))
 	}
 	sort.Slice(s.Players, func(i, j int) bool { return s.Players[i].ID < s.Players[j].ID })
