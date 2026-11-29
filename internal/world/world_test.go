@@ -234,3 +234,18 @@ func TestTick_MovingLeftStopsFlushAgainstWall(t *testing.T) {
 	p, _ := w.Player("p1")
 	assertNear(t, "x", p.Pos.X, 1+half)
 }
+
+func TestSnapshot_IncludesPlayerHealth(t *testing.T) {
+	// Arrange
+	w := newTestWorld(t, "#####", "#...#", "#####")
+	w.Join("p1", "Papa")
+
+	// Act
+	snap := w.Snapshot()
+
+	// Assert
+	if snap.Players[0].HP != PlayerMaxHP || snap.Players[0].MaxHP != PlayerMaxHP {
+		t.Errorf("snapshot hp = %d/%d, want %d/%d",
+			snap.Players[0].HP, snap.Players[0].MaxHP, PlayerMaxHP, PlayerMaxHP)
+	}
+}

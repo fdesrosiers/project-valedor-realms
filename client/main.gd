@@ -5,6 +5,7 @@ extends Node2D
 
 const TILE := 32.0          # pixels per tile
 const SMOOTHING := 15.0     # higher = snappier interpolation toward server position
+const MONSTER_COLOR := Color("#8b1a1a")
 
 @export var server_url := "ws://localhost:8080/ws"
 @export var player_name := ""   # empty = server picks "Hero N"
@@ -16,6 +17,7 @@ var map_size := Vector2i.ZERO
 var walls: Array = []
 var players := {}           # id -> {name, color, pos, target}
 var last_input := Vector2.ZERO
+var monsters := {}
 
 @onready var camera: Camera2D = $Camera2D
 
@@ -42,8 +44,9 @@ func _process(delta: float) -> void:
 
 	# Smooth between 20 Hz server snapshots so movement looks fluid at 60+ fps.
 	var t := clampf(delta * SMOOTHING, 0.0, 1.0)
-	for id in players:
-		players[id].pos = players[id].pos.lerp(players[id].target, t)
+	for store in [players, monsters]:
+		for id in store:
+			store[id].pos = store[id].pos.lerp(store[id].target, t)
 
 	if players.has(my_id):
 		camera.position = players[my_id].pos * TILE
@@ -78,17 +81,8 @@ func _handle(text: String) -> void:
 		"player_left":
 			_show_notice("%s has left" % msg.name)
 		"state":
-			var seen := {}
-			for s in msg.players:
-				seen[s.id] = true
-				var target := Vector2(s.x, s.y)
-				if players.has(s.id):
-					players[s.id].target = target
-				else:
-					players[s.id] = {"name": s.name, "color": Color(s.color), "pos": target, "target": target}
-			for id in players.keys():
-				if not seen.has(id):
-					players.erase(id)
+			_sync(players, msg.players)
+			_sync(monsters, msg.get("monsters", []), MONSTER_COLOR)
 
 
 func _draw() -> void:
@@ -97,15 +91,11 @@ func _draw() -> void:
 	for w in walls:
 		draw_rect(Rect2(Vector2(w[0], w[1]) * TILE, Vector2(TILE, TILE)), Color("#5a5a5a"))
 
-	# Players: hitbox is 0.8 tile, same as the server
-	var size := Vector2(0.8, 0.8) * TILE
+	# Monsters first, so players are drawn on top
+	for id in monsters:
+		_draw_entity(monsters[id], false)
 	for id in players:
-		var p = players[id]
-		var top_left: Vector2 = p.pos * TILE - size / 2
-		draw_rect(Rect2(top_left, size), p.color)
-		if id == my_id:
-			draw_rect(Rect2(top_left, size), Color.WHITE, false, 2.0)
-		draw_string(ThemeDB.fallback_font, top_left + Vector2(0, -4), p.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+		_draw_entity(players[id], id == my_id)
 
 func _show_notice(text: String) -> void:
 	var label := Label.new()
@@ -115,3 +105,38 @@ func _show_notice(text: String) -> void:
 	await get_tree().create_timer(4.0).timeout
 
 	label.queue_free()
+
+## Updates a store (players or monsters) from a list received from the server.
+func _sync(store: Dictionary, list: Array, default_color: Color = Color.WHITE) -> void:
+	var seen := {}
+	for s in list:
+		seen[s.id] = true
+		var target := Vector2(s.x, s.y)
+		if not store.has(s.id):
+			store[s.id] = {"name": s.name, "pos": target, "target": target}
+		var e = store[s.id]
+		e.target = target
+		e.hp = int(s.hp)
+		e.max_hp = int(s.maxHp)
+		e.color = Color(s.color) if s.has("color") else default_color
+	for id in store.keys():
+		if not seen.has(id):
+			store.erase(id)
+
+func _draw_entity(e: Dictionary, outline: bool) -> void:
+	var size := Vector2(0.8, 0.8) * TILE
+	var top_left: Vector2 = e.pos * TILE - size / 2
+	draw_rect(Rect2(top_left, size), e.color)
+	if outline:
+		draw_rect(Rect2(top_left, size), Color.WHITE, false, 2.0)
+	_draw_health_bar(top_left, size.x, e.hp, e.max_hp)
+	draw_string(ThemeDB.fallback_font, top_left + Vector2(0, -10), e.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+
+
+func _draw_health_bar(top_left: Vector2, width: float, hp: int, max_hp: int) -> void:
+	if max_hp <= 0:
+		return
+	var bar_pos := top_left + Vector2(0, -6)
+	draw_rect(Rect2(bar_pos, Vector2(width, 4)), Color("#400000"))       # background: missing health
+	var ratio := clampf(float(hp) / float(max_hp), 0.0, 1.0)
+	draw_rect(Rect2(bar_pos, Vector2(width * ratio, 4)), Color("#3cb44b")) # green: remaining health

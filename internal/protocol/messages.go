@@ -50,9 +50,10 @@ type MapInfo struct {
 }
 
 type State struct {
-	Type    string        `json:"type"`
-	Tick    uint64        `json:"tick"`
-	Players []PlayerState `json:"players"`
+	Type     string         `json:"type"`
+	Tick     uint64         `json:"tick"`
+	Players  []PlayerState  `json:"players"`
+	Monsters []MonsterState `json:"monsters"`
 }
 
 type PlayerState struct {
@@ -61,4 +62,16 @@ type PlayerState struct {
 	Color string  `json:"color"`
 	X     float64 `json:"x"`
 	Y     float64 `json:"y"`
+	HP    int     `json:"hp"`
+	MaxHP int     `json:"maxHp"`
+}
+
+type MonsterState struct {
+	ID    string  `json:"id"`
+	Kind  string  `json:"kind"`
+	Name  string  `json:"name"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	HP    int     `json:"hp"`
+	MaxHP int     `json:"maxHp"`
 }

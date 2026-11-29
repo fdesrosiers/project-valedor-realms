@@ -44,7 +44,7 @@ func newTestGame(t *testing.T) *Game {
 }
 
 // join drives the command directly, bypassing the Run loop.
-func join(g *Game, name string, s Sender) world.PlayerID {
+func join(g *Game, name string, s Sender) world.EntityID {
 	reply := make(chan joinResult, 1)
 	g.handle(joinCmd{name: name, sender: s, reply: reply})
 	return (<-reply).id
@@ -255,5 +255,23 @@ func TestLeave_NotifiesRemainingPlayers(t *testing.T) {
 	}
 	if events[0].Name != "Fiston" {
 		t.Errorf("name = %q, want Fiston", events[0].Name)
+	}
+}
+
+func TestStep_StateIncludesPlayerHealth(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	client := &fakeSender{}
+	join(g, "Papa", client)
+
+	// Act
+	g.step()
+
+	// Assert
+	var msg protocol.State
+	client.last(t, &msg)
+	if msg.Players[0].MaxHP != world.PlayerMaxHP || msg.Players[0].HP != world.PlayerMaxHP {
+		t.Errorf("player hp = %d/%d, want %d/%d",
+			msg.Players[0].HP, msg.Players[0].MaxHP, world.PlayerMaxHP, world.PlayerMaxHP)
 	}
 }

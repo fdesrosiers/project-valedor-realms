@@ -28,7 +28,7 @@ type command interface{}
 
 // joinResult is what the loop sends back to a waiting Join call.
 type joinResult struct {
-	id  world.PlayerID
+	id  world.EntityID
 	err error
 }
 
@@ -38,10 +38,10 @@ type joinCmd struct {
 	reply  chan joinResult
 }
 
-type leaveCmd struct{ id world.PlayerID }
+type leaveCmd struct{ id world.EntityID }
 
 type inputCmd struct {
-	id     world.PlayerID
+	id     world.EntityID
 	dx, dy float64
 }
 
@@ -50,7 +50,7 @@ type Game struct {
 	tickRate int
 	cmds     chan command
 	done     chan struct{}
-	clients  map[world.PlayerID]Sender
+	clients  map[world.EntityID]Sender
 	nextID   int
 }
 
@@ -60,7 +60,7 @@ func New(w *world.World, tickRate int) *Game {
 		tickRate: tickRate,
 		cmds:     make(chan command, 256),
 		done:     make(chan struct{}),
-		clients:  make(map[world.PlayerID]Sender),
+		clients:  make(map[world.EntityID]Sender),
 	}
 }
 
@@ -84,7 +84,7 @@ func (g *Game) Run(ctx context.Context) {
 
 // Join registers a client and returns its player ID.
 // It returns ErrGameStopped if the game loop is not running.
-func (g *Game) Join(name string, s Sender) (world.PlayerID, error) {
+func (g *Game) Join(name string, s Sender) (world.EntityID, error) {
 	reply := make(chan joinResult, 1)
 	if !g.submit(joinCmd{name: name, sender: s, reply: reply}) {
 		return "", ErrGameStopped
@@ -97,8 +97,8 @@ func (g *Game) Join(name string, s Sender) (world.PlayerID, error) {
 	}
 }
 
-func (g *Game) Leave(id world.PlayerID)                 { g.submit(leaveCmd{id: id}) }
-func (g *Game) Input(id world.PlayerID, dx, dy float64) { g.submit(inputCmd{id: id, dx: dx, dy: dy}) }
+func (g *Game) Leave(id world.EntityID)                 { g.submit(leaveCmd{id: id}) }
+func (g *Game) Input(id world.EntityID, dx, dy float64) { g.submit(inputCmd{id: id, dx: dx, dy: dy}) }
 
 func (g *Game) submit(c command) bool {
 	select {
@@ -126,7 +126,7 @@ func (g *Game) step() {
 	g.broadcast(msg, "")
 }
 
-func (g *Game) welcome(id world.PlayerID) []byte {
+func (g *Game) welcome(id world.EntityID) []byte {
 	grid := g.world.Grid()
 	walls := grid.Walls()
 	info := protocol.MapInfo{Width: grid.Width, Height: grid.Height, Walls: make([][2]int, len(walls))}
@@ -137,9 +137,23 @@ func (g *Game) welcome(id world.PlayerID) []byte {
 }
 
 func encodeState(s world.Snapshot) []byte {
-	msg := protocol.State{Type: protocol.TypeState, Tick: s.Tick, Players: make([]protocol.PlayerState, len(s.Players))}
+	msg := protocol.State{
+		Type:     protocol.TypeState,
+		Tick:     s.Tick,
+		Players:  make([]protocol.PlayerState, len(s.Players)),
+		Monsters: make([]protocol.MonsterState, len(s.Monsters)),
+	}
 	for i, p := range s.Players {
-		msg.Players[i] = protocol.PlayerState{ID: string(p.ID), Name: p.Name, Color: p.Color, X: p.Pos.X, Y: p.Pos.Y}
+		msg.Players[i] = protocol.PlayerState{
+			ID: string(p.ID), Name: p.Name, Color: p.Color,
+			X: p.Pos.X, Y: p.Pos.Y, HP: p.HP, MaxHP: p.MaxHP,
+		}
+	}
+	for i, m := range s.Monsters {
+		msg.Monsters[i] = protocol.MonsterState{
+			ID: string(m.ID), Kind: m.Kind, Name: m.Name,
+			X: m.Pos.X, Y: m.Pos.Y, HP: m.HP, MaxHP: m.MaxHP,
+		}
 	}
 	return mustJSON(msg)
 }
@@ -152,7 +166,7 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-func (g *Game) broadcast(msg []byte, except world.PlayerID) {
+func (g *Game) broadcast(msg []byte, except world.EntityID) {
 	for id, s := range g.clients {
 		if id == except {
 			continue
@@ -163,7 +177,7 @@ func (g *Game) broadcast(msg []byte, except world.PlayerID) {
 
 func (g *Game) handleJoin(c joinCmd) {
 	g.nextID++
-	id := world.PlayerID(fmt.Sprintf("p%d", g.nextID))
+	id := world.EntityID(fmt.Sprintf("p%d", g.nextID))
 	name := c.name
 	if name == "" {
 		name = fmt.Sprintf("Hero %d", g.nextID)

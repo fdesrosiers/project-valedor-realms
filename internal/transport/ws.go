@@ -5,12 +5,18 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
 	"realm/internal/game"
 	"realm/internal/protocol"
+)
+
+var (
+	pingInterval = 10 * time.Second
+	pingTimeout  = 5 * time.Second
 )
 
 // sendBuffer is how many outgoing messages a slow client can lag behind
@@ -81,6 +87,9 @@ func Handler(g *game.Game) http.HandlerFunc {
 }
 
 func writeLoop(ctx context.Context, ws *websocket.Conn, out <-chan []byte) {
+	ticker := time.NewTicker(pingInterval)
+	defer ticker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -88,6 +97,15 @@ func writeLoop(ctx context.Context, ws *websocket.Conn, out <-chan []byte) {
 		case msg := <-out:
 			if err := ws.Write(ctx, websocket.MessageText, msg); err != nil {
 				ws.CloseNow() // unblocks the read loop, which then cleans up
+				return
+			}
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
+			err := ws.Ping(pingCtx)
+			cancel()
+			if err != nil {
+				log.Printf("ping failed: %v", err)
+				ws.CloseNow()
 				return
 			}
 		}

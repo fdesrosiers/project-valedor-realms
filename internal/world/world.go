@@ -6,26 +6,38 @@ import (
 	"sort"
 )
 
-type PlayerID string
+type EntityID string
 
 const (
 	// PlayerSize is the side of a player's square hitbox, in tiles.
 	PlayerSize = 0.8
 	// DefaultSpeed is movement speed in tiles per second.
 	DefaultSpeed = 5.0
-
-	half    = PlayerSize / 2
-	epsilon = 1e-6
+	PlayerMaxHP  = 100
+	half         = PlayerSize / 2
+	epsilon      = 1e-6
 )
 
 var palette = []string{"#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#ffe119"}
 
-type Player struct {
-	ID    PlayerID
+// Entity holds what every living thing in the world has in common.
+type Entity struct {
+	ID    EntityID
 	Name  string
-	Color string
 	Pos   Vec2
+	HP    int
+	MaxHP int
+}
+
+type Player struct {
+	Entity
+	Color string
 	input Vec2 // desired direction, length <= 1
+}
+
+type Monster struct {
+	Entity
+	Kind string // "wolf"
 }
 
 // World is the authoritative simulation of one zone.
@@ -34,45 +46,65 @@ type World struct {
 	grid      *Grid
 	spawn     Vec2
 	speed     float64
-	players   map[PlayerID]*Player
+	players   map[EntityID]*Player
+	monsters  map[EntityID]*Monster
 	tick      uint64
 	nextColor int
+	nextMonID int
 }
 
 func New(grid *Grid, spawn Vec2) *World {
 	return &World{
-		grid:    grid,
-		spawn:   spawn,
-		speed:   DefaultSpeed,
-		players: make(map[PlayerID]*Player),
+		grid:     grid,
+		spawn:    spawn,
+		speed:    DefaultSpeed,
+		players:  make(map[EntityID]*Player),
+		monsters: make(map[EntityID]*Monster),
 	}
 }
 
 func (w *World) Grid() *Grid { return w.grid }
 
 // Join adds a player at the spawn point.
-func (w *World) Join(id PlayerID, name string) (*Player, error) {
+func (w *World) Join(id EntityID, name string) (*Player, error) {
 	if _, exists := w.players[id]; exists {
 		return nil, fmt.Errorf("world: player %q already joined", id)
 	}
 	p := &Player{
 		ID:    id,
 		Name:  name,
-		Color: palette[w.nextColor%len(palette)],
 		Pos:   w.spawn,
+		HP:    PlayerMaxHP,
+		MaxHP: PlayerMaxHP,
+		Color: palette[w.nextColor%len(palette)],
 	}
 	w.nextColor++
 	w.players[id] = p
 	return p, nil
 }
 
-func (w *World) Leave(id PlayerID) {
+func (w *World) Leave(id EntityID) {
 	delete(w.players, id)
+}
+
+// SpawnMonster places a monster at pos with full health and returns its ID.
+func (w *World) SpawnMonster(kind, name string, pos Vec2, maxHP int) EntityID {
+	w.nextMonID++
+	id := EntityID(fmt.Sprintf("m%d", w.nextMonID))
+	w.monsters[id] = &Monster{
+		ID:    id,
+		Name:  name,
+		Pos:   pos,
+		HP:    maxHP,
+		MaxHP: maxHP,
+		Kind:  kind,
+	}
+	return id
 }
 
 // SetInput records the direction a player wants to move. The client sends
 // intent, never positions: the server decides where the player ends up.
-func (w *World) SetInput(id PlayerID, dir Vec2) bool {
+func (w *World) SetInput(id EntityID, dir Vec2) bool {
 	p, ok := w.players[id]
 	if !ok {
 		return false
@@ -168,31 +200,59 @@ func (w *World) canOccupy(pos Vec2) bool {
 }
 
 type PlayerState struct {
-	ID    PlayerID
+	ID    EntityID
 	Name  string
 	Color string
 	Pos   Vec2
+	HP    int
+	MaxHP int
+}
+
+type MonsterState struct {
+	ID    EntityID
+	Kind  string
+	Name  string
+	Pos   Vec2
+	HP    int
+	MaxHP int
 }
 
 type Snapshot struct {
-	Tick    uint64
-	Players []PlayerState // sorted by ID for deterministic output
+	Tick     uint64
+	Players  []PlayerState // sorted by ID for deterministic output
+	Monsters []MonsterState
 }
 
 func (w *World) Snapshot() Snapshot {
-	s := Snapshot{Tick: w.tick, Players: make([]PlayerState, 0, len(w.players))}
+	s := Snapshot{
+		Tick:     w.tick,
+		Players:  make([]PlayerState, 0, len(w.players)),
+		Monsters: make([]MonsterState, 0, len(w.monsters)),
+	}
 	for _, p := range w.players {
-		s.Players = append(s.Players, PlayerState{ID: p.ID, Name: p.Name, Color: p.Color, Pos: p.Pos})
+		s.Players = append(s.Players, playerState(p))
+	}
+	for _, m := range w.monsters {
+		s.Monsters = append(s.Monsters, monsterState(m))
 	}
 	sort.Slice(s.Players, func(i, j int) bool { return s.Players[i].ID < s.Players[j].ID })
+	sort.Slice(s.Monsters, func(i, j int) bool { return s.Monsters[i].ID < s.Monsters[j].ID })
 	return s
 }
 
 // Player returns a copy of a player's state, for tests and debugging.
-func (w *World) Player(id PlayerID) (PlayerState, bool) {
+func (w *World) Player(id EntityID) (PlayerState, bool) {
 	p, ok := w.players[id]
 	if !ok {
 		return PlayerState{}, false
 	}
-	return PlayerState{ID: p.ID, Name: p.Name, Color: p.Color, Pos: p.Pos}, true
+	return playerState(p), true
+}
+
+func playerState(p *Player) PlayerState {
+	return PlayerState{ID: p.ID, Name: p.Name, Color: p.Color, Pos: p.Pos, HP: p.HP, MaxHP: p.MaxHP}
+}
+
+func monsterState(m *Monster) MonsterState {
+	return MonsterState{ID: m.ID, Kind: m.Kind, Name: m.Name, Pos: m.Pos, HP: m.HP, MaxHP: m.MaxHP}
 }

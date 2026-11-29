@@ -24,6 +24,7 @@ func main() {
 	defer stop()
 
 	w := world.New(world.DefaultZone(), world.DefaultSpawn)
+	w.SpawnMonster("wolf", "Wolf", world.Vec2{X: 36.5, Y: 32.5}, 50)
 	g := game.New(w, *tickRate)
 	go g.Run(ctx)
 
