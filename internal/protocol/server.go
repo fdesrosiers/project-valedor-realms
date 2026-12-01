@@ -21,6 +21,8 @@ const (
 	TypePlayerJoined = "player_joined"
 	TypePlayerLeft   = "player_left"
 	TypeAttack       = "attack"
+	TypeDamage       = "damage"
+	TypeActionFailed = "action_failed"
 )
 
 type Welcome struct {
@@ -68,3 +70,26 @@ type MonsterState struct {
 	HP    int     `json:"hp"`
 	MaxHP int     `json:"maxHp"`
 }
+
+// Damage is broadcast to everyone when an entity takes damage.
+type Damage struct {
+	Type   string `json:"type"`
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Amount int    `json:"amount"`
+	Killed bool   `json:"killed"`
+}
+
+// ActionFailed is sent only to the player whose action was refused.
+type ActionFailed struct {
+	Type   string `json:"type"`
+	Action string `json:"action"` // "attack"
+	Reason string `json:"reason"` // "out_of_range", "cooldown", "invalid_target"
+}
+
+const (
+	ReasonOutOfRange    = "out_of_range"
+	ReasonCooldown      = "cooldown"
+	ReasonInvalidTarget = "invalid_target"
+	ReasonUnknown       = "unknown"
+)

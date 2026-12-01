@@ -130,6 +130,13 @@ func (g *Game) handle(c command) {
 
 func (g *Game) step() {
 	g.world.Tick(1.0 / float64(g.tickRate))
+	// Events first, then state: the client must see the damage on the
+	// monster before the state that may remove it (killing blow).
+	for _, e := range g.world.DrainEvents() {
+		if msg, ok := encodeEvent(e); ok {
+			g.broadcast(msg, "")
+		}
+	}
 	msg := encodeState(g.world.Snapshot())
 	g.broadcast(msg, "")
 }
@@ -227,7 +234,46 @@ func (g *Game) handleLeave(c leaveCmd) {
 }
 
 func (g *Game) handleAttack(c attackCmd) {
-	if err := g.world.Attack(c.id, c.target); err != nil {
-		log.Printf("%s attack %s: %v", c.id, c.target, err)
+	err := g.world.Attack(c.id, c.target)
+	if err == nil {
+		return // success: the DamageDealt event is sent at the next step
+	}
+	if s, ok := g.clients[c.id]; ok {
+		s.Send(mustJSON(protocol.ActionFailed{
+			Type:   protocol.TypeActionFailed,
+			Action: protocol.TypeAttack,
+			Reason: reasonFor(err),
+		}))
+	}
+}
+
+// reasonFor turns a domain error into a stable code for the client.
+func reasonFor(err error) string {
+	switch {
+	case errors.Is(err, world.ErrOutOfRange):
+		return protocol.ReasonOutOfRange
+	case errors.Is(err, world.ErrOnCooldown):
+		return protocol.ReasonCooldown
+	case errors.Is(err, world.ErrTargetNotFound):
+		return protocol.ReasonInvalidTarget
+	default:
+		return protocol.ReasonUnknown
+	}
+}
+
+// encodeEvent converts a domain event to a network message.
+// It returns false for events clients don't need to see.
+func encodeEvent(e any) ([]byte, bool) {
+	switch e := e.(type) {
+	case world.DamageDealt:
+		return mustJSON(protocol.Damage{
+			Type:   protocol.TypeDamage,
+			Source: string(e.Source),
+			Target: string(e.Target),
+			Amount: e.Amount,
+			Killed: e.Killed,
+		}), true
+	default:
+		return nil, false
 	}
 }

@@ -294,3 +294,69 @@ func TestAttack_MonsterHealthDropsInNextState(t *testing.T) {
 		t.Errorf("monsters = %+v, want wolf with %d hp", msg.Monsters, 50-world.AttackDamage)
 	}
 }
+
+// messagesOf decodes every message of the given type a client received into T.
+func messagesOf[T any](t *testing.T, f *fakeSender, typ string) []T {
+	t.Helper()
+	var out []T
+	for _, m := range f.msgs {
+		var head struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(m, &head); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if head.Type != typ {
+			continue
+		}
+		var v T
+		if err := json.Unmarshal(m, &v); err != nil {
+			t.Fatalf("decode %s: %v", typ, err)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func TestAttack_BroadcastsDamageToAllPlayers(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	wolf := g.world.SpawnMonster("wolf", "Wolf", world.Vec2{X: 2.5, Y: 1.5}, 50)
+	papa, fiston := &fakeSender{}, &fakeSender{}
+	papaID := join(g, "Papa", papa)
+	join(g, "Fiston", fiston)
+	g.handle(attackCmd{id: papaID, target: wolf})
+
+	// Act
+	g.step()
+
+	// Assert
+	got := messagesOf[protocol.Damage](t, fiston, protocol.TypeDamage)
+	if len(got) != 1 {
+		t.Fatalf("fiston got %d damage messages, want 1", len(got))
+	}
+	if got[0].Source != string(papaID) || got[0].Target != string(wolf) || got[0].Amount != world.AttackDamage {
+		t.Errorf("damage = %+v", got[0])
+	}
+}
+
+func TestAttack_OutOfRange_SendsActionFailedOnlyToAttacker(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	wolf := g.world.SpawnMonster("wolf", "Wolf", world.Vec2{X: 8.5, Y: 1.5}, 50)
+	papa, fiston := &fakeSender{}, &fakeSender{}
+	papaID := join(g, "Papa", papa)
+	join(g, "Fiston", fiston)
+
+	// Act
+	g.handle(attackCmd{id: papaID, target: wolf})
+
+	// Assert
+	papaGot := messagesOf[protocol.ActionFailed](t, papa, protocol.TypeActionFailed)
+	if len(papaGot) != 1 || papaGot[0].Reason != protocol.ReasonOutOfRange {
+		t.Errorf("papa got %+v, want one out_of_range", papaGot)
+	}
+	if fistonGot := messagesOf[protocol.ActionFailed](t, fiston, protocol.TypeActionFailed); len(fistonGot) != 0 {
+		t.Errorf("fiston got %d action_failed messages, want 0", len(fistonGot))
+	}
+}

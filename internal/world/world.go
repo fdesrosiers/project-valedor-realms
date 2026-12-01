@@ -66,6 +66,7 @@ type World struct {
 	monsters  map[EntityID]*Monster
 	tick      uint64
 	now       float64 // seconds of simulated time since the world started
+	events    []any
 	nextColor int
 	nextMonID int
 }
@@ -167,11 +168,19 @@ func (w *World) Attack(attackerID, targetID EntityID) error {
 
 	p.nextAttackAt = w.now + AttackCooldown
 	m.HP -= AttackDamage
-	if m.HP <= 0 {
+	killed := m.HP <= 0
+
+	if killed {
 		m.HP = 0
 		m.dead = true
 		m.respawnAt = w.now + MonsterRespawnDelay
 	}
+	w.events = append(w.events, DamageDealt{
+		Source: attackerID,
+		Target: targetID,
+		Amount: AttackDamage,
+		Killed: killed,
+	})
 	return nil
 }
 

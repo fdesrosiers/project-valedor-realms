@@ -6,7 +6,7 @@ extends Node2D
 const TILE := 32.0          # pixels per tile
 const SMOOTHING := 15.0     # higher = snappier interpolation toward server position
 const MONSTER_COLOR := Color("#8b1a1a")
-
+const FLOAT_DURATION := 1.0        # seconds a damage number stays visible
 @export var server_url := "ws://localhost:8080/ws"
 @export var player_name := ""   # empty = server picks "Hero N"
 
@@ -22,6 +22,13 @@ var target_id := ""         # the monster we have selected ("" = none)
 
 @onready var camera: Camera2D = $Camera2D
 
+const REASONS := {
+	"out_of_range": "Out of range",
+	"cooldown": "Not ready yet",
+	"invalid_target": "Invalid target",
+}
+
+var floaters: Array = []           # [{text, pos, age, color}]
 
 func _ready() -> void:
 	var err := ws.connect_to_url(server_url)
@@ -53,6 +60,10 @@ func _process(delta: float) -> void:
 		camera.position = players[my_id].pos * TILE
 	if target_id != "" and not monsters.has(target_id):
 		target_id = ""
+		
+	for f in floaters:
+		f.age += delta
+	floaters = floaters.filter(func(f): return f.age < FLOAT_DURATION)
 	queue_redraw()
 
 
@@ -85,6 +96,17 @@ func _handle(text: String) -> void:
 		"state":
 			_sync(players, msg.players)
 			_sync(monsters, msg.get("monsters", []), MONSTER_COLOR)
+		"damage":
+			var e = monsters.get(msg.target, players.get(msg.target))
+			if e != null:
+				floaters.append({
+					"text": "-%d" % int(msg.amount),
+					"pos": e.pos,
+					"age": 0.0,
+					"color": Color.YELLOW if msg.source == my_id else Color.WHITE,
+				})
+		"action_failed":
+			_show_notice(REASONS.get(msg.reason, "Can't do that"), Color.RED)			
 
 
 func _draw() -> void:
@@ -100,10 +122,17 @@ func _draw() -> void:
 			_draw_outline(monsters[id], Color.YELLOW)
 	for id in players:
 		_draw_entity(players[id], id == my_id)
+	for f in floaters:
+		var t: float = f.age / FLOAT_DURATION
+		var pos: Vector2 = f.pos * TILE + Vector2(-6, -24 - t * 30)
+		var c: Color = f.color
+		c.a = 1.0 - t
+		draw_string(ThemeDB.fallback_font, pos, f.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, c)
 
-func _show_notice(text: String) -> void:
+func _show_notice(text: String, color: Color = Color.WHITE) -> void:
 	var label := Label.new()
 	label.text = text
+	label.add_theme_color_override("font_color", color)
 	notices.add_child(label)
 
 	await get_tree().create_timer(4.0).timeout
