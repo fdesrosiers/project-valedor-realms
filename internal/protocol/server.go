@@ -23,6 +23,7 @@ const (
 	TypeAttack       = "attack"
 	TypeDamage       = "damage"
 	TypeActionFailed = "action_failed"
+	TypeLevelUp      = "level_up"
 )
 
 type Welcome struct {
@@ -52,13 +53,16 @@ type State struct {
 }
 
 type PlayerState struct {
-	ID    string  `json:"id"`
-	Name  string  `json:"name"`
-	Color string  `json:"color"`
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
-	HP    int     `json:"hp"`
-	MaxHP int     `json:"maxHp"`
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	Color  string  `json:"color"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	HP     int     `json:"hp"`
+	MaxHP  int     `json:"maxHp"`
+	Level  int     `json:"level"`
+	XP     int     `json:"xp"`
+	XPNext int     `json:"xpNext"`
 }
 
 type MonsterState struct {
@@ -85,6 +89,12 @@ type ActionFailed struct {
 	Type   string `json:"type"`
 	Action string `json:"action"` // "attack"
 	Reason string `json:"reason"` // "out_of_range", "cooldown", "invalid_target"
+}
+
+type LevelUp struct {
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	Level int    `json:"level"`
 }
 
 const (

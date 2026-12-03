@@ -331,12 +331,17 @@ func TestAttack_BroadcastsDamageToAllPlayers(t *testing.T) {
 	g.step()
 
 	// Assert
-	got := messagesOf[protocol.Damage](t, fiston, protocol.TypeDamage)
-	if len(got) != 1 {
-		t.Fatalf("fiston got %d damage messages, want 1", len(got))
+	var fromPapa []protocol.Damage
+	for _, d := range messagesOf[protocol.Damage](t, fiston, protocol.TypeDamage) {
+		if d.Source == string(papaID) {
+			fromPapa = append(fromPapa, d)
+		}
 	}
-	if got[0].Source != string(papaID) || got[0].Target != string(wolf) || got[0].Amount != world.AttackDamage {
-		t.Errorf("damage = %+v", got[0])
+	if len(fromPapa) != 1 {
+		t.Fatalf("fiston got %d damage messages from papa, want 1", len(fromPapa))
+	}
+	if fromPapa[0].Target != string(wolf) || fromPapa[0].Amount != world.AttackDamage {
+		t.Errorf("damage = %+v", fromPapa[0])
 	}
 }
 
@@ -358,5 +363,29 @@ func TestAttack_OutOfRange_SendsActionFailedOnlyToAttacker(t *testing.T) {
 	}
 	if fistonGot := messagesOf[protocol.ActionFailed](t, fiston, protocol.TypeActionFailed); len(fistonGot) != 0 {
 		t.Errorf("fiston got %d action_failed messages, want 0", len(fistonGot))
+	}
+}
+
+func TestKill_BroadcastsLevelUp(t *testing.T) {
+	// Arrange: one wolf kill is enough to reach level 2
+	g := newTestGame(t)
+	wolf := g.world.SpawnMonster("wolf", "Wolf", world.Vec2{X: 2.5, Y: 1.5}, world.AttackDamage)
+	papa, fiston := &fakeSender{}, &fakeSender{}
+	papaID := join(g, "Papa", papa)
+	join(g, "Fiston", fiston)
+	for i := 0; i < 3; i++ { // 3 kills x 25 XP = 75: not yet
+		g.world.Attack(papaID, wolf)
+		g.world.Tick(world.MonsterRespawnDelay)
+	}
+	g.world.DrainEvents()
+	g.handle(attackCmd{id: papaID, target: wolf}) // 4th kill: 100 XP
+
+	// Act
+	g.step()
+
+	// Assert
+	got := messagesOf[protocol.LevelUp](t, fiston, protocol.TypeLevelUp)
+	if len(got) != 1 || got[0].ID != string(papaID) || got[0].Level != 2 {
+		t.Errorf("fiston got %+v, want one level_up for papa at level 2", got)
 	}
 }

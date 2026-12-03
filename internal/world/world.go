@@ -46,14 +46,20 @@ type Player struct {
 	Color        string
 	input        Vec2 // desired direction, length <= 1
 	nextAttackAt float64
+	Level        int
+	XP           int // total XP earned since level 1
 }
 
 type Monster struct {
 	Entity
-	Kind      string  // "wolf"
-	spawn     Vec2    // where it respawns
-	dead      bool    // dead monsters are hidden and cannot be attacked
-	respawnAt float64 // world time when it comes back
+	Kind       string            // "wolf"
+	spawn      Vec2              // where it respawns
+	dead       bool              // dead monsters are hidden and cannot be attacked
+	respawnAt  float64           // world time when it comes back
+	ai         aiState           // what the monster is doing
+	target     EntityID          // the player it is chasing
+	nextBiteAt float64           // world time when it may bite again
+	attackers  map[EntityID]bool // players who hit it since it was last at full health
 }
 
 // World is the authoritative simulation of one zone.
@@ -95,6 +101,7 @@ func (w *World) Join(id EntityID, name string) (*Player, error) {
 		HP:    PlayerMaxHP,
 		MaxHP: PlayerMaxHP,
 		Color: palette[w.nextColor%len(palette)],
+		Level: 1,
 	}
 	w.nextColor++
 	w.players[id] = p
@@ -110,13 +117,14 @@ func (w *World) SpawnMonster(kind, name string, pos Vec2, maxHP int) EntityID {
 	w.nextMonID++
 	id := EntityID(fmt.Sprintf("m%d", w.nextMonID))
 	w.monsters[id] = &Monster{
-		ID:    id,
-		Name:  name,
-		Pos:   pos,
-		HP:    maxHP,
-		MaxHP: maxHP,
-		Kind:  kind,
-		spawn: pos,
+		ID:        id,
+		Name:      name,
+		Pos:       pos,
+		HP:        maxHP,
+		MaxHP:     maxHP,
+		Kind:      kind,
+		spawn:     pos,
+		attackers: make(map[EntityID]bool),
 	}
 	return id
 }
@@ -137,6 +145,7 @@ func (w *World) Tick(dt float64) {
 	w.tick++
 	w.now += dt
 	w.respawnMonsters()
+	w.updateMonsters(dt)
 	for _, p := range w.players {
 		if p.input.IsZero() {
 			continue
@@ -167,20 +176,31 @@ func (w *World) Attack(attackerID, targetID EntityID) error {
 	}
 
 	p.nextAttackAt = w.now + AttackCooldown
-	m.HP -= AttackDamage
+	damage := attackDamage(p.Level)
+	m.HP -= damage
+	m.attackers[attackerID] = true
 	killed := m.HP <= 0
 
 	if killed {
 		m.HP = 0
 		m.dead = true
 		m.respawnAt = w.now + MonsterRespawnDelay
+		m.ai = aiIdle
+		m.target = ""
+	} else if m.ai == aiIdle {
+		// Aggro: an idle monster turns on whoever hits it.
+		m.ai = aiChasing
+		m.target = attackerID
 	}
 	w.events = append(w.events, DamageDealt{
 		Source: attackerID,
 		Target: targetID,
-		Amount: AttackDamage,
+		Amount: damage,
 		Killed: killed,
 	})
+	if killed {
+		w.rewardKill(m)
+	}
 	return nil
 }
 
@@ -267,12 +287,15 @@ func (w *World) canOccupy(pos Vec2) bool {
 }
 
 type PlayerState struct {
-	ID    EntityID
-	Name  string
-	Color string
-	Pos   Vec2
-	HP    int
-	MaxHP int
+	ID     EntityID
+	Name   string
+	Color  string
+	Pos    Vec2
+	HP     int
+	MaxHP  int
+	Level  int
+	XP     int
+	XPNext int // total XP needed for the next level, 0 at max level
 }
 
 type MonsterState struct {
@@ -320,7 +343,11 @@ func (w *World) Player(id EntityID) (PlayerState, bool) {
 }
 
 func playerState(p *Player) PlayerState {
-	return PlayerState{ID: p.ID, Name: p.Name, Color: p.Color, Pos: p.Pos, HP: p.HP, MaxHP: p.MaxHP}
+	return PlayerState{
+		ID: p.ID, Name: p.Name, Color: p.Color, Pos: p.Pos,
+		HP: p.HP, MaxHP: p.MaxHP,
+		Level: p.Level, XP: p.XP, XPNext: xpForNextLevel(p.Level),
+	}
 }
 
 func monsterState(m *Monster) MonsterState {

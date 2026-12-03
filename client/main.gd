@@ -2,6 +2,7 @@ extends Node2D
 ## Walking-skeleton client: connects, sends movement intent, draws the
 ## server's state. The server is the authority; we only render and smooth.
 @onready var notices: VBoxContainer = $UI/Notices
+@onready var xp_bar: ProgressBar = $UI/XPBar
 
 const TILE := 32.0          # pixels per tile
 const SMOOTHING := 15.0     # higher = snappier interpolation toward server position
@@ -64,6 +65,10 @@ func _process(delta: float) -> void:
 	for f in floaters:
 		f.age += delta
 	floaters = floaters.filter(func(f): return f.age < FLOAT_DURATION)
+	if players.has(my_id):
+		var me = players[my_id]
+		xp_bar.max_value = max(me.xp_next, 1)
+		xp_bar.value = me.xp
 	queue_redraw()
 
 
@@ -105,8 +110,13 @@ func _handle(text: String) -> void:
 					"age": 0.0,
 					"color": Color.YELLOW if msg.source == my_id else Color.WHITE,
 				})
+			if msg.killed and msg.target == my_id:
+				_show_notice("You died!", Color.RED)
 		"action_failed":
-			_show_notice(REASONS.get(msg.reason, "Can't do that"), Color.RED)			
+			_show_notice(REASONS.get(msg.reason, "Can't do that"), Color.RED)
+		"level_up":
+			var who: String = players[msg.id].name if players.has(msg.id) else "Someone"
+			_show_notice("%s reached level %d!" % [who, int(msg.level)], Color.GOLD)
 
 
 func _draw() -> void:
@@ -151,6 +161,9 @@ func _sync(store: Dictionary, list: Array, default_color: Color = Color.WHITE) -
 		e.target = target
 		e.hp = int(s.hp)
 		e.max_hp = int(s.maxHp)
+		e.level = int(s.get("level", 0))
+		e.xp = int(s.get("xp", 0))
+		e.xp_next = int(s.get("xpNext", 0))
 		e.color = Color(s.color) if s.has("color") else default_color
 	for id in store.keys():
 		if not seen.has(id):
@@ -163,7 +176,10 @@ func _draw_entity(e: Dictionary, outline: bool) -> void:
 	if outline:
 		draw_rect(Rect2(top_left, size), Color.WHITE, false, 2.0)
 	_draw_health_bar(top_left, size.x, e.hp, e.max_hp)
-	draw_string(ThemeDB.fallback_font, top_left + Vector2(0, -10), e.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+	var label: String = e.name
+	if e.level > 0:
+		label += " (%d)" % e.level
+	draw_string(ThemeDB.fallback_font, top_left + Vector2(0, -10), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
 
 
 func _draw_health_bar(top_left: Vector2, width: float, hp: int, max_hp: int) -> void:

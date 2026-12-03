@@ -162,6 +162,7 @@ func encodeState(s world.Snapshot) []byte {
 		msg.Players[i] = protocol.PlayerState{
 			ID: string(p.ID), Name: p.Name, Color: p.Color,
 			X: p.Pos.X, Y: p.Pos.Y, HP: p.HP, MaxHP: p.MaxHP,
+			Level: p.Level, XP: p.XP, XPNext: p.XPNext,
 		}
 	}
 	for i, m := range s.Monsters {
@@ -272,6 +273,12 @@ func encodeEvent(e any) ([]byte, bool) {
 			Target: string(e.Target),
 			Amount: e.Amount,
 			Killed: e.Killed,
+		}), true
+	case world.LeveledUp:
+		return mustJSON(protocol.LevelUp{
+			Type:  protocol.TypeLevelUp,
+			ID:    string(e.Player),
+			Level: e.Level,
 		}), true
 	default:
 		return nil, false
