@@ -1,0 +1,11 @@
+{
+  "spawns": [
+    { "monster": "wolf", "x": 36.5, "y": 32.5 },
+    { "monster": "wolf", "x": 38.5, "y": 35.5 },
+    { "monster": "wolf", "x": 41.5, "y": 30.5 },
+    { "monster": "wolf", "x": 22.5, "y": 18.5 },
+    { "monster": "wolf", "x": 25.5, "y": 16.5 },
+    { "monster": "wolf", "x": 18.5, "y": 42.5 },
+    { "monster": "alpha_wolf", "x": 50.5, "y": 50.5 }
+  ]
+}

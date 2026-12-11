@@ -6,10 +6,12 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"realm/internal/content"
 	"realm/internal/game"
 	"realm/internal/transport"
 	"realm/internal/world"
@@ -18,13 +20,21 @@ import (
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	tickRate := flag.Int("tick", 20, "simulation ticks per second")
+	contentDir := flag.String("content", "content", "directory with monsters.json and zone1.json")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	w := world.New(world.DefaultZone(), world.DefaultSpawn)
-	w.SpawnMonster("wolf", "Wolf", world.Vec2{X: 36.5, Y: 32.5}, 50)
+	c, err := content.Load(os.DirFS(*contentDir))
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, s := range c.Zone.Spawns {
+		w.Spawn(c.Monsters[s.Monster].Stats(s.Monster), world.Vec2{X: s.X, Y: s.Y})
+	}
+	log.Printf("loaded %d monster kinds, %d spawns", len(c.Monsters), len(c.Zone.Spawns))
 	g := game.New(w, *tickRate)
 	go g.Run(ctx)
 

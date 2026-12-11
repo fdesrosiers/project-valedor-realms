@@ -42,7 +42,7 @@ func xpForNextLevel(level int) int {
 func (w *World) rewardKill(m *Monster) {
 	for id := range m.attackers {
 		if p, ok := w.players[id]; ok {
-			w.gainXP(p, KillXP)
+			w.gainXP(p, m.stats.XP)
 		}
 	}
 	clear(m.attackers)

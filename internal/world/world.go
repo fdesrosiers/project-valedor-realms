@@ -60,6 +60,22 @@ type Monster struct {
 	target     EntityID          // the player it is chasing
 	nextBiteAt float64           // world time when it may bite again
 	attackers  map[EntityID]bool // players who hit it since it was last at full health
+	stats      MonsterStats
+}
+
+// MonsterStats is everything that makes one kind of monster different from
+// another. It comes from data files, not from code.
+type MonsterStats struct {
+	Kind         string
+	Name         string
+	MaxHP        int
+	Speed        float64
+	BiteDamage   int
+	BiteRange    float64
+	BiteCooldown float64
+	LeashRadius  float64
+	XP           int
+	RespawnDelay float64
 }
 
 // World is the authoritative simulation of one zone.
@@ -112,21 +128,40 @@ func (w *World) Leave(id EntityID) {
 	delete(w.players, id)
 }
 
-// SpawnMonster places a monster at pos with full health and returns its ID.
-func (w *World) SpawnMonster(kind, name string, pos Vec2, maxHP int) EntityID {
+// Spawn places a monster described by stats at pos, with full health.
+func (w *World) Spawn(stats MonsterStats, pos Vec2) EntityID {
 	w.nextMonID++
 	id := EntityID(fmt.Sprintf("m%d", w.nextMonID))
 	w.monsters[id] = &Monster{
-		ID:        id,
-		Name:      name,
-		Pos:       pos,
-		HP:        maxHP,
-		MaxHP:     maxHP,
-		Kind:      kind,
+		Entity: Entity{
+			ID:    id,
+			Name:  stats.Name,
+			Pos:   pos,
+			HP:    stats.MaxHP,
+			MaxHP: stats.MaxHP,
+		},
+		Kind:      stats.Kind,
 		spawn:     pos,
 		attackers: make(map[EntityID]bool),
+		stats:     stats,
 	}
 	return id
+}
+
+// SpawnMonster is a shortcut used by tests: a monster with default stats.
+func (w *World) SpawnMonster(kind, name string, pos Vec2, maxHP int) EntityID {
+	return w.Spawn(MonsterStats{
+		Kind:         kind,
+		Name:         name,
+		MaxHP:        maxHP,
+		Speed:        MonsterSpeed,
+		BiteDamage:   BiteDamage,
+		BiteRange:    BiteRange,
+		BiteCooldown: BiteCooldown,
+		LeashRadius:  LeashRadius,
+		XP:           KillXP,
+		RespawnDelay: MonsterRespawnDelay,
+	}, pos)
 }
 
 // SetInput records the direction a player wants to move. The client sends
@@ -184,7 +219,7 @@ func (w *World) Attack(attackerID, targetID EntityID) error {
 	if killed {
 		m.HP = 0
 		m.dead = true
-		m.respawnAt = w.now + MonsterRespawnDelay
+		m.respawnAt = w.now + m.stats.RespawnDelay
 		m.ai = aiIdle
 		m.target = ""
 	} else if m.ai == aiIdle {

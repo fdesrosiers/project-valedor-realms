@@ -1,8 +1,7 @@
 extends Node2D
 ## Walking-skeleton client: connects, sends movement intent, draws the
 ## server's state. The server is the authority; we only render and smooth.
-@onready var notices: VBoxContainer = $UI/Notices
-@onready var xp_bar: ProgressBar = $UI/XPBar
+@onready var hud = $HUD
 
 const TILE := 32.0          # pixels per tile
 const SMOOTHING := 15.0     # higher = snappier interpolation toward server position
@@ -67,8 +66,7 @@ func _process(delta: float) -> void:
 	floaters = floaters.filter(func(f): return f.age < FLOAT_DURATION)
 	if players.has(my_id):
 		var me = players[my_id]
-		xp_bar.max_value = max(me.xp_next, 1)
-		xp_bar.value = me.xp
+		hud.set_xp(me.xp, me.xp_next)
 	queue_redraw()
 
 
@@ -95,9 +93,9 @@ func _handle(text: String) -> void:
 			walls = msg.map.walls
 			print("Joined as ", my_id)
 		"player_joined":
-			_show_notice("%s has joined" % msg.name)
+			hud.show_notice("%s has joined" % msg.name)
 		"player_left":
-			_show_notice("%s has left" % msg.name)
+			hud.show_notice("%s has left" % msg.name)
 		"state":
 			_sync(players, msg.players)
 			_sync(monsters, msg.get("monsters", []), MONSTER_COLOR)
@@ -111,12 +109,12 @@ func _handle(text: String) -> void:
 					"color": Color.YELLOW if msg.source == my_id else Color.WHITE,
 				})
 			if msg.killed and msg.target == my_id:
-				_show_notice("You died!", Color.RED)
+				hud.show_notice("You died!", Color.RED)
 		"action_failed":
-			_show_notice(REASONS.get(msg.reason, "Can't do that"), Color.RED)
+			hud.show_notice(REASONS.get(msg.reason, "Can't do that"), Color.RED)
 		"level_up":
 			var who: String = players[msg.id].name if players.has(msg.id) else "Someone"
-			_show_notice("%s reached level %d!" % [who, int(msg.level)], Color.GOLD)
+			hud.show_notice("%s reached level %d!" % [who, int(msg.level)], Color.GOLD)
 
 
 func _draw() -> void:
@@ -138,16 +136,6 @@ func _draw() -> void:
 		var c: Color = f.color
 		c.a = 1.0 - t
 		draw_string(ThemeDB.fallback_font, pos, f.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, c)
-
-func _show_notice(text: String, color: Color = Color.WHITE) -> void:
-	var label := Label.new()
-	label.text = text
-	label.add_theme_color_override("font_color", color)
-	notices.add_child(label)
-
-	await get_tree().create_timer(4.0).timeout
-
-	label.queue_free()
 
 ## Updates a store (players or monsters) from a list received from the server.
 func _sync(store: Dictionary, list: Array, default_color: Color = Color.WHITE) -> void:

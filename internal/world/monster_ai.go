@@ -6,6 +6,8 @@ package world
 //	  ^                                                                    |
 //	  +--------------------(back at spawn, full health)--------------------+
 
+// Default monster tuning, used by SpawnMonster (tests). Real monsters get
+// their values from content files through Spawn.
 const (
 	MonsterSpeed = 4.0 // tiles/s: slower than players, so they can flee
 	BiteRange    = 1.2 // tiles, centre to centre
@@ -38,25 +40,25 @@ func (w *World) updateMonsters(dt float64) {
 
 func (w *World) chase(m *Monster, dt float64) {
 	p, ok := w.players[m.target]
-	if !ok || m.Pos.Dist(m.spawn) > LeashRadius {
+	if !ok || m.Pos.Dist(m.spawn) > m.stats.LeashRadius {
 		m.ai = aiReturning
 		m.target = ""
 		return
 	}
 
 	dist := m.Pos.Dist(p.Pos)
-	if dist > BiteRange {
+	if dist > m.stats.BiteRange {
 		// Move toward the target, with wall collision like players.
 		dir := p.Pos.Sub(m.Pos).Scale(1 / dist)
-		delta := dir.Scale(MonsterSpeed * dt)
+		delta := dir.Scale(m.stats.Speed * dt)
 		m.Pos = w.moveX(m.Pos, delta.X)
 		m.Pos = w.moveY(m.Pos, delta.Y)
 		return
 	}
 
 	if w.now >= m.nextBiteAt {
-		m.nextBiteAt = w.now + BiteCooldown
-		w.damagePlayer(m.ID, p, BiteDamage)
+		m.nextBiteAt = w.now + m.stats.BiteCooldown
+		w.damagePlayer(m.ID, p, m.stats.BiteDamage)
 	}
 }
 
@@ -64,7 +66,7 @@ func (w *World) chase(m *Monster, dt float64) {
 // mob in WoW), and heals to full on arrival.
 func (w *World) returnHome(m *Monster, dt float64) {
 	dist := m.Pos.Dist(m.spawn)
-	step := MonsterSpeed * dt
+	step := m.stats.Speed * dt
 	if dist <= step {
 		m.Pos = m.spawn
 		m.HP = m.MaxHP
