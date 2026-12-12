@@ -197,6 +197,7 @@ func encodeState(s world.Snapshot) []byte {
 		msg.Monsters[i] = protocol.MonsterState{
 			ID: string(m.ID), Kind: m.Kind, Name: m.Name,
 			X: m.Pos.X, Y: m.Pos.Y, HP: m.HP, MaxHP: m.MaxHP,
+			Target: string(m.Target),
 		}
 	}
 	return mustJSON(msg)
@@ -303,6 +304,8 @@ func reasonFor(err error) string {
 		return protocol.ReasonNotEnoughMana
 	case errors.Is(err, world.ErrUnknownAbility):
 		return protocol.ReasonUnknownAbility
+	case errors.Is(err, world.ErrFullHealth):
+		return protocol.ReasonFullHealth
 	default:
 		return protocol.ReasonUnknown
 	}

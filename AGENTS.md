@@ -45,7 +45,7 @@ Godot client: open `client/` in Godot 4.7 and press **F5** (or run with CLI flag
    - Snapshots (`Players`, `Monsters`) and multi-target operations (e.g., AoE hits) are sorted by `EntityID` for deterministic behavior and tests.
 
 4. **Strict Package Boundaries**
-   - `internal/world`: pure simulation & domain events (`DamageDealt`, `Healed`, `AbilityCast`, `LeveledUp`).
+   - `internal/world`: pure simulation & domain events (`DamageDealt`, `Healed`, `AbilityCast`, `LeveledUp`). Never let behavior depend on Go map iteration order (sort, or break ties by `EntityID`).
    - `internal/content`: JSON loading & validation via `fs.FS` (enabling `fstest.MapFS` tests); converts templates to `world.*Stats`.
    - `internal/protocol`: wire JSON types and C→S envelope decoder registry. No simulation or networking logic.
    - `internal/game`: owns `World`, translates commands → `World` calls, drains domain events → broadcasts JSON via the `Sender` interface. No WebSocket imports.
@@ -87,6 +87,9 @@ internal/world/
   class.go                 ClassStats, DefaultClass ("adventurer"), ErrUnknownClass, mana regen
   ability.go               Ability, AbilityKind (damage/aoe/heal), Cast, cooldowns, AbilityCast, Healed
   monster_ai.go            3-state AI (idle/chasing/returning), biting, leashing, player death/respawn
+  threat.go                Per-monster threat table (damage + heal threat, 110% switch rule, evade)
+  path.go                  Grid.FindPath: deterministic 8-dir A* (octile heuristic, no corner cutting, node cap)
+  monster_nav.go           Chase navigation: line-of-sight shortcut, cached path, throttled repath, unreachable -> evade
   progression.go           XP table (levels 1-6), kill rewards for all attackers, level-up scaling
   events.go                DamageDealt, DrainEvents()
   grid.go                  Tile, Grid, ParseGrid (ASCII maps for tests), DefaultZone (64x64 pillars)
@@ -139,12 +142,14 @@ Executed at `tickRate` Hz (default `20` Hz, `dt = 0.05s`):
 - **Multiplayer & Presence:** Multiple concurrent WebSocket clients, unique IDs/colors, join/leave HUD notices, 10s ping keepalive, non-blocking per-client send queue (`64` messages).
 - **Movement & Collision:** Clamped directional input (diagonal not faster), `0.8×0.8` tile hitbox, swept collision against a `64×64` walled/pillared `DefaultZone`, smooth client-side interpolation (`lerp`).
 - **Basic Combat:** Left-click monster targeting (yellow outline) + `1` / Attack button. Server validates alive target, range (`1.5` tiles), and cooldown (`1.5s`). Refusals send `action_failed` only to the actor; hits broadcast `damage` and trigger monster aggro.
-- **Monster AI & Respawn:** Data-driven monster stats (`wolf`, `alpha_wolf`). Idle → Chasing on hit → Returning on leash radius, target disconnect, or target death. Dead monsters hide from snapshots and respawn after `respawnDelay`.
-- **Player Death & Respawn:** Killed players immediately respawn at `w.spawn` with **full HP and full Mana**; monsters chasing them reset to returning.
+- **Monster AI & Respawn:** Data-driven monster stats (`wolf`, `alpha_wolf`). Idle → Chasing on hit → Returning on leash radius or when its threat table is empty. Dead monsters hide from snapshots and respawn after `respawnDelay`.
+- **Monster Pathfinding (`path.go`, `monster_nav.go`):** Chasing monsters walk straight when they have line of sight (hitbox-aware `clearLine`), otherwise follow an A* path of tile centres. Paths are recomputed at most every `RepathInterval` (0.4s) and only when the target changes tile; searches are capped at `PathSearchLimit` expanded tiles. An unreachable target makes the monster evade home. Returning monsters still walk straight home ignoring walls (intentional, WoW-style evade).
+- **Threat / Aggro (`threat.go`):** Each monster keeps a threat table. Damage adds threat = damage; heals add `HealThreatFactor` (0.5) × healed amount to monsters already fighting the healer. The monster chases the top of the table, but a new player must exceed `ThreatSwitchRatio` (110%) of the current target's threat to pull aggro (ties broken by ID). Dead/departed players are wiped from every table and the monster switches to the next player; leash, kill, or reaching home clear the table. `state.monsters[].target` exposes the chased player and the client draws a `!` above chasing monsters (red when chasing you, orange otherwise).
+- **Player Death & Respawn:** Killed players immediately respawn at `w.spawn` with **full HP and full Mana**; they are removed from every threat table (monsters switch to the next player or go home).
 - **XP & Leveling:** Every player who damaged a monster since its last full health receives kill XP. Levels 1–6 via `xpTable` (`100, 250, 450, 700, 1000`). Leveling up scales attack/ability power, updates `MaxHP` and `MaxMana` from class growth, refills HP & Mana to full, and broadcasts `level_up`.
 - **Player Classes & Mana:** Data-driven `warrior` and `mage` classes (plus `DefaultClass` `"adventurer"` when `class` is `""`). Passive per-second mana regeneration, HUD status line (`Name · Class · Lv N`), and blue HUD mana bar.
 - **Class Abilities & WoW-Style Action Bar:**
-  - Three ability kinds: `damage` (single-target monster in range), `aoe` (all monsters within radius around caster), and `heal` (self-heal capped at `MaxHP`).
+  - Three ability kinds: `damage` (single-target monster in range), `aoe` (all monsters within radius around caster), and `heal` (self-heal capped at `MaxHP`; refused with `full_health` at full HP, costing no mana/cooldown).
   - Independent per-ability cooldowns reported authoritatively in `PlayerState.Cooldowns` (including `"attack"`).
   - Warrior skills: `[2] Heroic Strike`, `[3] Whirlwind`, `[4] Battle Mend`.
   - Mage skills: `[2] Fireball` (ranged), `[3] Frost Nova` (AoE), `[4] Arcane Mend` (self-heal).
@@ -171,14 +176,14 @@ Units are **tiles** (`1 tile = 32 px` on the client).
 | Type | Key Fields | Delivery |
 |---|---|---|
 | `welcome` | `id`, `tickRate`, `map: {width, height, walls}`, `abilities: [{id, name, kind, manaCost, cooldown, range, power}]` | Joining client only |
-| `state` | `tick`, `players: [{id, name, color, class, x, y, hp, maxHp, mana, maxMana, level, xp, xpNext, cooldowns?}]`, `monsters: [{id, kind, name, x, y, hp, maxHp}]` | Broadcast every tick |
+| `state` | `tick`, `players: [{id, name, color, class, x, y, hp, maxHp, mana, maxMana, level, xp, xpNext, cooldowns?}]`, `monsters: [{id, kind, name, x, y, hp, maxHp, target?}]` | Broadcast every tick |
 | `player_joined` | `id`, `name` | Broadcast to others |
 | `player_left` | `id`, `name` | Broadcast to all |
 | `damage` | `source`, `target`, `amount`, `killed` | Broadcast to all |
 | `heal` | `source`, `target`, `amount` | Broadcast to all |
 | `ability_cast` | `source`, `ability`, `kind`, `target?`, `x`, `y`, `range?` | Broadcast to all |
 | `level_up` | `id`, `level` | Broadcast to all |
-| `action_failed` | `action` (`"attack"` / `"cast"`), `reason` (`out_of_range`, `cooldown`, `invalid_target`, `not_enough_mana`, `unknown_ability`, `unknown`) | Actor only |
+| `action_failed` | `action` (`"attack"` / `"cast"`), `reason` (`out_of_range`, `cooldown`, `invalid_target`, `not_enough_mana`, `unknown_ability`, `full_health`, `unknown`) | Actor only |
 
 ---
 

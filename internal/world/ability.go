@@ -17,6 +17,7 @@ const (
 var (
 	ErrUnknownAbility = errors.New("world: unknown ability")
 	ErrNotEnoughMana  = errors.New("world: not enough mana")
+	ErrFullHealth     = errors.New("world: already at full health")
 )
 
 // Ability describes one class skill. It comes from data files, not code.
@@ -127,6 +128,9 @@ func (w *World) Cast(casterID EntityID, abilityID string, targetID EntityID) err
 		return nil
 
 	case AbilityHeal:
+		if p.HP >= p.MaxHP {
+			return ErrFullHealth // don't waste mana and cooldown on a 0 heal
+		}
 		w.spendAbility(p, ab)
 		amount := min(abilityPower(ab.Power, p.Level), p.MaxHP-p.HP)
 		p.HP += amount
@@ -142,6 +146,7 @@ func (w *World) Cast(casterID EntityID, abilityID string, targetID EntityID) err
 			Target: casterID,
 			Amount: amount,
 		})
+		w.addHealThreat(casterID, amount)
 		return nil
 
 	default:

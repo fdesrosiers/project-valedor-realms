@@ -56,14 +56,18 @@ type Player struct {
 
 type Monster struct {
 	Entity
-	Kind       string            // "wolf"
-	spawn      Vec2              // where it respawns
-	dead       bool              // dead monsters are hidden and cannot be attacked
-	respawnAt  float64           // world time when it comes back
-	ai         aiState           // what the monster is doing
-	target     EntityID          // the player it is chasing
-	nextBiteAt float64           // world time when it may bite again
-	attackers  map[EntityID]bool // players who hit it since it was last at full health
+	Kind       string               // "wolf"
+	spawn      Vec2                 // where it respawns
+	dead       bool                 // dead monsters are hidden and cannot be attacked
+	respawnAt  float64              // world time when it comes back
+	ai         aiState              // what the monster is doing
+	target     EntityID             // the player it is chasing
+	nextBiteAt float64              // world time when it may bite again
+	attackers  map[EntityID]bool    // players who hit it since it was last at full health
+	threat     map[EntityID]float64 // aggro per player, see threat.go
+	path       []Vec2               // waypoints toward the target, see monster_nav.go
+	pathGoal   Tile                 // the target's tile when path was computed
+	repathAt   float64              // world time of the next allowed path search
 	stats      MonsterStats
 }
 
@@ -152,6 +156,7 @@ func (w *World) JoinAs(id EntityID, name, classID string) (*Player, error) {
 
 func (w *World) Leave(id EntityID) {
 	delete(w.players, id)
+	w.forgetPlayer(id)
 }
 
 // Spawn places a monster described by stats at pos, with full health.
@@ -169,6 +174,7 @@ func (w *World) Spawn(stats MonsterStats, pos Vec2) EntityID {
 		Kind:      stats.Kind,
 		spawn:     pos,
 		attackers: make(map[EntityID]bool),
+		threat:    make(map[EntityID]float64),
 		stats:     stats,
 	}
 	return id
@@ -255,10 +261,10 @@ func (w *World) hitMonster(p *Player, m *Monster, damage int) {
 		m.respawnAt = w.now + m.stats.RespawnDelay
 		m.ai = aiIdle
 		m.target = ""
-	} else if m.ai == aiIdle {
-		// Aggro: an idle monster turns on whoever hits it.
-		m.ai = aiChasing
-		m.target = p.ID
+		clear(m.threat)
+	} else {
+		// Aggro: damage is threat; the monster chases whoever tops its table.
+		w.addThreat(m, p.ID, float64(damage))
 	}
 	w.events = append(w.events, DamageDealt{
 		Source: p.ID,
@@ -370,12 +376,13 @@ type PlayerState struct {
 }
 
 type MonsterState struct {
-	ID    EntityID
-	Kind  string
-	Name  string
-	Pos   Vec2
-	HP    int
-	MaxHP int
+	ID     EntityID
+	Kind   string
+	Name   string
+	Pos    Vec2
+	HP     int
+	MaxHP  int
+	Target EntityID // player being chased, empty when idle or returning
 }
 
 type Snapshot struct {
@@ -436,5 +443,5 @@ func (w *World) playerState(p *Player) PlayerState {
 }
 
 func monsterState(m *Monster) MonsterState {
-	return MonsterState{ID: m.ID, Kind: m.Kind, Name: m.Name, Pos: m.Pos, HP: m.HP, MaxHP: m.MaxHP}
+	return MonsterState{ID: m.ID, Kind: m.Kind, Name: m.Name, Pos: m.Pos, HP: m.HP, MaxHP: m.MaxHP, Target: m.target}
 }

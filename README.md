@@ -74,7 +74,7 @@ Client → Server messages use an envelope `{"type": "...", "data": {...}}`; Ser
 | S→C | `{"type":"damage","source":"p1","target":"m1","amount":10,"killed":false}` |
 | S→C | `{"type":"heal","source":"p1","target":"p1","amount":35}` |
 | S→C | `{"type":"ability_cast","source":"p1","ability":"fireball","kind":"damage","target":"m1","x":36.5,"y":32.5,"range":7}` |
-| S→C | `{"type":"action_failed","action":"cast","reason":"not_enough_mana"}` (`out_of_range`, `cooldown`, `invalid_target`, `not_enough_mana`, `unknown_ability`) |
+| S→C | `{"type":"action_failed","action":"cast","reason":"not_enough_mana"}` (`out_of_range`, `cooldown`, `invalid_target`, `not_enough_mana`, `unknown_ability`, `full_health`) |
 | S→C | `{"type":"level_up","id":"p1","level":2}` |
 
 Units are tiles; the client multiplies by 32 px.

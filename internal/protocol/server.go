@@ -84,13 +84,14 @@ type PlayerState struct {
 }
 
 type MonsterState struct {
-	ID    string  `json:"id"`
-	Kind  string  `json:"kind"`
-	Name  string  `json:"name"`
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
-	HP    int     `json:"hp"`
-	MaxHP int     `json:"maxHp"`
+	ID     string  `json:"id"`
+	Kind   string  `json:"kind"`
+	Name   string  `json:"name"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	HP     int     `json:"hp"`
+	MaxHP  int     `json:"maxHp"`
+	Target string  `json:"target,omitempty"` // player the monster is chasing
 }
 
 // Damage is broadcast to everyone when an entity takes damage.
@@ -141,5 +142,6 @@ const (
 	ReasonInvalidTarget  = "invalid_target"
 	ReasonNotEnoughMana  = "not_enough_mana"
 	ReasonUnknownAbility = "unknown_ability"
+	ReasonFullHealth     = "full_health"
 	ReasonUnknown        = "unknown"
 )

@@ -39,20 +39,19 @@ func (w *World) updateMonsters(dt float64) {
 }
 
 func (w *World) chase(m *Monster, dt float64) {
+	w.pickTarget(m)
 	p, ok := w.players[m.target]
 	if !ok || m.Pos.Dist(m.spawn) > m.stats.LeashRadius {
-		m.ai = aiReturning
-		m.target = ""
+		w.evade(m)
 		return
 	}
 
-	dist := m.Pos.Dist(p.Pos)
-	if dist > m.stats.BiteRange {
-		// Move toward the target, with wall collision like players.
-		dir := p.Pos.Sub(m.Pos).Scale(1 / dist)
-		delta := dir.Scale(m.stats.Speed * dt)
-		m.Pos = w.moveX(m.Pos, delta.X)
-		m.Pos = w.moveY(m.Pos, delta.Y)
+	if m.Pos.Dist(p.Pos) > m.stats.BiteRange {
+		// Move toward the target around walls (monster_nav.go). If no path
+		// exists, the player is unreachable: give up and go home.
+		if !w.navigateToward(m, p.Pos, dt) {
+			w.evade(m)
+		}
 		return
 	}
 
@@ -72,6 +71,7 @@ func (w *World) returnHome(m *Monster, dt float64) {
 		m.HP = m.MaxHP
 		m.ai = aiIdle
 		clear(m.attackers) // full health again: old hits no longer count
+		clear(m.threat)
 		return
 	}
 	dir := m.spawn.Sub(m.Pos).Scale(1 / dist)
@@ -87,12 +87,7 @@ func (w *World) damagePlayer(source EntityID, p *Player, amount int) {
 		p.HP = p.MaxHP
 		p.Mana = float64(p.MaxMana)
 		p.Pos = w.spawn
-		for _, m := range w.monsters {
-			if m.target == p.ID {
-				m.ai = aiReturning
-				m.target = ""
-			}
-		}
+		w.forgetPlayer(p.ID) // monsters move on to the next player on their table
 	}
 	w.events = append(w.events, DamageDealt{
 		Source: source,

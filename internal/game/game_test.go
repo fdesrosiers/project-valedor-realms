@@ -512,3 +512,47 @@ func TestCast_NotEnoughMana_SendsActionFailedOnlyToCaster(t *testing.T) {
 		t.Errorf("got %+v, want cast / not_enough_mana", failed)
 	}
 }
+
+func TestCast_HealAtFullHealth_SendsFullHealthFailure(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	g.world.AddClass(world.ClassStats{
+		ID: "mage", Name: "Mage", BaseHP: 80, BaseMana: 100,
+		Abilities: []world.Ability{
+			{ID: "arcane_mend", Name: "Arcane Mend", Kind: world.AbilityHeal, ManaCost: 30, Cooldown: 10, Power: 40},
+		},
+	})
+	papaClient := &fakeSender{}
+	reply := make(chan joinResult, 1)
+	g.handle(joinCmd{name: "Papa", class: "mage", sender: papaClient, reply: reply})
+	papa := (<-reply).id
+
+	// Act
+	g.handle(castCmd{id: papa, ability: "arcane_mend"})
+
+	// Assert
+	var failed protocol.ActionFailed
+	papaClient.last(t, &failed)
+	if failed.Action != protocol.TypeCast || failed.Reason != protocol.ReasonFullHealth {
+		t.Errorf("got %+v, want cast / full_health", failed)
+	}
+}
+
+func TestStep_StateIncludesMonsterTarget(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	client := &fakeSender{}
+	papa := join(g, "Papa", client)
+	wolf := g.world.SpawnMonster("wolf", "Wolf", world.Vec2{X: 2.5, Y: 1.5}, 50)
+	g.handle(attackCmd{id: papa, target: wolf})
+
+	// Act
+	g.step()
+
+	// Assert
+	var state protocol.State
+	client.last(t, &state)
+	if len(state.Monsters) != 1 || state.Monsters[0].Target != string(papa) {
+		t.Errorf("monsters = %+v, want wolf targeting %s", state.Monsters, papa)
+	}
+}

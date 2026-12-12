@@ -30,6 +30,7 @@ const REASONS := {
 	"invalid_target": "Invalid target",
 	"not_enough_mana": "Not enough mana",
 	"unknown_ability": "Unknown ability",
+	"full_health": "Already at full health",
 }
 
 const BASIC_ATTACK := {
@@ -210,6 +211,7 @@ func _draw() -> void:
 	# Monsters first, so players are drawn on top
 	for id in monsters:
 		_draw_entity(monsters[id], false)
+		_draw_aggro_marker(monsters[id])
 		if id == target_id:
 			_draw_outline(monsters[id], Color.YELLOW)
 	for id in players:
@@ -242,6 +244,7 @@ func _sync(store: Dictionary, list: Array, default_color: Color = Color.WHITE) -
 		e.xp = int(s.get("xp", 0))
 		e.xp_next = int(s.get("xpNext", 0))
 		e.cooldowns = s.get("cooldowns", {})
+		e.aggro = str(s.get("target", ""))  # monsters only: the player it is chasing
 		e.color = Color(s.color) if s.has("color") else default_color
 	for id in store.keys():
 		if not seen.has(id):
@@ -321,3 +324,13 @@ func _monster_at(world_pos: Vector2) -> String:
 func _draw_outline(e: Dictionary, color: Color) -> void:
 	var size := Vector2(0.8, 0.8) * TILE
 	draw_rect(Rect2(e.pos * TILE - size / 2, size), color, false, 2.0)
+
+
+## Draws a "!" above a monster that is chasing someone: red when it is
+## chasing you, orange when it is chasing another player.
+func _draw_aggro_marker(m: Dictionary) -> void:
+	if m.aggro == "":
+		return
+	var color := Color.RED if m.aggro == my_id else Color.ORANGE
+	var pos: Vector2 = m.pos * TILE + Vector2(-4, -0.4 * TILE - 22)
+	draw_string(ThemeDB.fallback_font, pos, "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, color)
