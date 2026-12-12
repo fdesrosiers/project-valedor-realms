@@ -59,8 +59,7 @@ func TestJoin_SendsWelcomeWithIDAndMap(t *testing.T) {
 	id := join(g, "Papa", client)
 
 	// Assert
-	var msg protocol.Welcome
-	client.last(t, &msg)
+	msg := onlyWelcome(t, client)
 	if msg.Type != protocol.TypeWelcome || msg.ID != string(id) {
 		t.Errorf("welcome = %+v, want type welcome and id %s", msg, id)
 	}
@@ -296,6 +295,16 @@ func TestAttack_MonsterHealthDropsInNextState(t *testing.T) {
 }
 
 // messagesOf decodes every message of the given type a client received into T.
+// onlyWelcome returns the single welcome message a client received.
+func onlyWelcome(t *testing.T, f *fakeSender) protocol.Welcome {
+	t.Helper()
+	w := messagesOf[protocol.Welcome](t, f, protocol.TypeWelcome)
+	if len(w) != 1 {
+		t.Fatalf("got %d welcome messages, want 1", len(w))
+	}
+	return w[0]
+}
+
 func messagesOf[T any](t *testing.T, f *fakeSender, typ string) []T {
 	t.Helper()
 	var out []T
@@ -450,8 +459,7 @@ func TestJoin_WithClassAbilities_WelcomeIncludesAbilities(t *testing.T) {
 	<-reply
 
 	// Assert
-	var welcome protocol.Welcome
-	client.last(t, &welcome)
+	welcome := onlyWelcome(t, client)
 	if len(welcome.Abilities) != 1 || welcome.Abilities[0].ID != "fireball" {
 		t.Errorf("welcome abilities = %+v, want [fireball]", welcome.Abilities)
 	}
@@ -554,5 +562,120 @@ func TestStep_StateIncludesMonsterTarget(t *testing.T) {
 	client.last(t, &state)
 	if len(state.Monsters) != 1 || state.Monsters[0].Target != string(papa) {
 		t.Errorf("monsters = %+v, want wolf targeting %s", state.Monsters, papa)
+	}
+}
+
+func TestPartyInvite_SentOnlyToInvitedPlayer(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	papaClient, fistonClient, otherClient := &fakeSender{}, &fakeSender{}, &fakeSender{}
+	papa := join(g, "Papa", papaClient)
+	fiston := join(g, "Fiston", fistonClient)
+	join(g, "Other", otherClient)
+
+	// Act
+	g.handle(actionCmd{id: papa, action: protocol.TypePartyInvite,
+		do: func(w *world.World) error { return w.Invite(papa, fiston) }})
+	g.step()
+
+	// Assert
+	invites := messagesOf[protocol.PartyInviteReceived](t, fistonClient, protocol.TypePartyInvite)
+	if len(invites) != 1 || invites[0].From != string(papa) || invites[0].Name != "Papa" {
+		t.Errorf("invites = %+v, want one from Papa", invites)
+	}
+	if n := len(messagesOf[protocol.PartyInviteReceived](t, otherClient, protocol.TypePartyInvite)); n != 0 {
+		t.Errorf("uninvolved player got %d invites", n)
+	}
+}
+
+func TestPartyAccept_EachMemberReceivesParty(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	papaClient, fistonClient := &fakeSender{}, &fakeSender{}
+	papa := join(g, "Papa", papaClient)
+	fiston := join(g, "Fiston", fistonClient)
+	g.world.Invite(papa, fiston)
+
+	// Act
+	g.handle(actionCmd{id: fiston, action: protocol.TypePartyAccept,
+		do: func(w *world.World) error { return w.AcceptInvite(fiston) }})
+	g.step()
+
+	// Assert
+	for name, c := range map[string]*fakeSender{"papa": papaClient, "fiston": fistonClient} {
+		parties := messagesOf[protocol.Party](t, c, protocol.TypeParty)
+		if len(parties) != 1 || len(parties[0].Members) != 2 || parties[0].Leader != string(papa) {
+			t.Errorf("%s got party messages %+v, want one with 2 members led by Papa", name, parties)
+		}
+	}
+}
+
+func TestPickup_Failure_SendsReasonToActor(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	client := &fakeSender{}
+	papa := join(g, "Papa", client)
+
+	// Act
+	g.handle(actionCmd{id: papa, action: protocol.TypePickup,
+		do: func(w *world.World) error { return w.PickUp(papa, "l99") }})
+
+	// Assert
+	var failed protocol.ActionFailed
+	client.last(t, &failed)
+	if failed.Action != protocol.TypePickup || failed.Reason != protocol.ReasonInvalidTarget {
+		t.Errorf("got %+v, want pickup / invalid_target", failed)
+	}
+}
+
+func TestJoin_SendsStartingInventory(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	g.world.AddItem(world.Item{ID: "potion", Name: "Potion", Slot: world.SlotConsumable, Heal: 40})
+	g.world.AddClass(world.ClassStats{ID: "mage", Name: "Mage", BaseHP: 80, StartingItems: []string{"potion"}})
+	client := &fakeSender{}
+	reply := make(chan joinResult, 1)
+
+	// Act
+	g.handle(joinCmd{name: "Papa", class: "mage", sender: client, reply: reply})
+	<-reply
+
+	// Assert
+	invs := messagesOf[protocol.Inventory](t, client, protocol.TypeInventory)
+	if len(invs) != 1 || len(invs[0].Bag) != 1 || invs[0].Bag[0].Name != "Potion" || invs[0].BagSize != world.BagSize {
+		t.Errorf("inventories = %+v, want one with the potion", invs)
+	}
+}
+
+func TestStep_StateIncludesLootAndEffects(t *testing.T) {
+	// Arrange: kill a wolf that always drops a potion, with a slowing attack on another
+	g := newTestGame(t)
+	g.world.AddItem(world.Item{ID: "potion", Name: "Potion", Slot: world.SlotConsumable, Heal: 40})
+	g.world.AddClass(world.ClassStats{ID: "mage", Name: "Mage", BaseHP: 80, BaseMana: 100,
+		Abilities: []world.Ability{{ID: "nova", Name: "Nova", Kind: world.AbilityAoE, Range: 3, Power: 1,
+			Effect: &world.EffectSpec{Kind: world.EffectSlow, Duration: 5, Magnitude: 0.5}}}})
+	client := &fakeSender{}
+	reply := make(chan joinResult, 1)
+	g.handle(joinCmd{name: "Papa", class: "mage", sender: client, reply: reply})
+	papa := (<-reply).id
+	g.world.Spawn(world.MonsterStats{Kind: "wolf", Name: "Wolf", MaxHP: 1, Speed: 1, LeashRadius: 8, RespawnDelay: 60,
+		Loot: []world.LootEntry{{Item: "potion", Chance: 1}}}, world.Vec2{X: 2.5, Y: 1.5})
+	g.world.SpawnMonster("wolf", "Wolf", world.Vec2{X: 3.5, Y: 1.5}, 50)
+
+	// Act
+	g.handle(castCmd{id: papa, ability: "nova"})
+	g.step()
+
+	// Assert
+	var state protocol.State
+	client.last(t, &state)
+	if len(state.Loot) != 1 || state.Loot[0].Name != "Potion" {
+		t.Errorf("loot = %+v, want one potion", state.Loot)
+	}
+	if len(state.Monsters) != 1 || len(state.Monsters[0].Effects) != 1 || state.Monsters[0].Effects[0].Kind != "slow" {
+		t.Errorf("monsters = %+v, want the survivor slowed", state.Monsters)
+	}
+	if n := len(messagesOf[protocol.EffectApplied](t, client, protocol.TypeEffectApplied)); n != 1 {
+		t.Errorf("got %d effect_applied messages, want 1", n)
 	}
 }

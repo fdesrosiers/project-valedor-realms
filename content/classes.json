@@ -33,7 +33,25 @@
         "cooldown": 10.0,
         "range": 0,
         "power": 35
+      },
+      {
+        "id": "shield_wall",
+        "name": "Shield Wall",
+        "kind": "buff",
+        "manaCost": 20,
+        "cooldown": 20.0,
+        "range": 0,
+        "power": 0,
+        "effect": {
+          "kind": "shield",
+          "duration": 6.0,
+          "magnitude": 0.5
+        }
       }
+    ],
+    "startingItems": [
+      "minor_healing_potion",
+      "minor_healing_potion"
     ]
   },
   "mage": {
@@ -51,7 +69,12 @@
         "manaCost": 25,
         "cooldown": 2.5,
         "range": 7.0,
-        "power": 28
+        "power": 28,
+        "effect": {
+          "kind": "dot",
+          "duration": 4.0,
+          "magnitude": 3
+        }
       },
       {
         "id": "frost_nova",
@@ -60,7 +83,12 @@
         "manaCost": 35,
         "cooldown": 8.0,
         "range": 3.5,
-        "power": 22
+        "power": 22,
+        "effect": {
+          "kind": "slow",
+          "duration": 4.0,
+          "magnitude": 0.5
+        }
       },
       {
         "id": "arcane_mend",
@@ -68,9 +96,14 @@
         "kind": "heal",
         "manaCost": 30,
         "cooldown": 10.0,
-        "range": 0,
+        "range": 6.0,
         "power": 40
       }
+    ],
+    "startingItems": [
+      "minor_healing_potion",
+      "mana_potion",
+      "mana_potion"
     ]
   }
 }

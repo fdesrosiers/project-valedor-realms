@@ -37,7 +37,7 @@ const (
 // navigateToward moves a monster one tick toward goal, around walls.
 // It returns false if the goal is unreachable.
 func (w *World) navigateToward(m *Monster, goal Vec2, dt float64) bool {
-	step := m.stats.Speed * dt
+	step := m.stats.Speed * m.speedFactor() * dt // slowed monsters walk slower
 
 	// 1. Line of sight: go straight and forget any old path.
 	if w.clearLine(m.Pos, goal) {

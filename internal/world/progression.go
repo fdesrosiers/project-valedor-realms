@@ -1,5 +1,7 @@
 package world
 
+import "slices"
+
 // Progression: XP from kills, levels from a table.
 
 const (
@@ -34,12 +36,36 @@ func xpForNextLevel(level int) int {
 	return xpTable[level-1]
 }
 
-// rewardKill gives XP to every player who hit the monster, then forgets them.
+// rewardKill gives XP to every player who hit the monster AND to their party
+// members standing within PartyXPRange of the kill (so a healer who never hit
+// the wolf still progresses). Everyone eligible gets the full amount.
+//
+// Players are rewarded in ID order: several may level up at once, and the
+// order of LeveledUp events must not depend on Go's random map iteration.
 func (w *World) rewardKill(m *Monster) {
+	eligible := make(map[EntityID]*Player)
 	for id := range m.attackers {
-		if p, ok := w.players[id]; ok {
-			w.gainXP(p, m.stats.XP)
+		p, ok := w.players[id]
+		if !ok {
+			continue // the attacker left the game
 		}
+		eligible[id] = p
+		if p.party == nil {
+			continue
+		}
+		for _, mid := range p.party.Members {
+			if mate, ok := w.players[mid]; ok && mate.Pos.Dist(m.Pos) <= PartyXPRange {
+				eligible[mid] = mate
+			}
+		}
+	}
+	ids := make([]EntityID, 0, len(eligible))
+	for id := range eligible {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		w.gainXP(eligible[id], m.stats.XP)
 	}
 	clear(m.attackers)
 }
@@ -48,9 +74,8 @@ func (w *World) gainXP(p *Player, amount int) {
 	p.XP += amount
 	for p.Level < MaxLevel && p.XP >= xpForNextLevel(p.Level) {
 		p.Level++
-		p.MaxHP = p.class.maxHP(p.Level)
-		p.HP = p.MaxHP // a level up heals you, like in WoW
-		p.MaxMana = p.class.maxMana(p.Level)
+		w.recalcStats(p) // class growth + equipment bonuses
+		p.HP = p.MaxHP   // a level up heals you, like in WoW
 		p.Mana = float64(p.MaxMana)
 		w.events = append(w.events, LeveledUp{Player: p.ID, Level: p.Level})
 	}

@@ -26,12 +26,18 @@ const validClasses = `{
                              "range": 7.0, "power": 28}]}
 }`
 
+const validItems = `{
+  "potion": {"name": "Healing Potion", "slot": "consumable", "heal": 40},
+  "sword":  {"name": "Rusty Sword", "slot": "weapon", "attack": 3}
+}`
+
 const validZone = `{"spawns": [{"monster": "wolf", "x": 36.5, "y": 32.5}]}`
 
 func validFiles() fstest.MapFS {
 	return fstest.MapFS{
 		"monsters.json": {Data: []byte(validMonsters)},
 		"classes.json":  {Data: []byte(validClasses)},
+		"items.json":    {Data: []byte(validItems)},
 		"zone1.json":    {Data: []byte(validZone)},
 	}
 }
@@ -237,5 +243,87 @@ func TestLoad_RealContentDir_IsValid(t *testing.T) {
 		if !ok || len(cl.Abilities) == 0 {
 			t.Errorf("class %q = %+v, want defined with abilities", classID, cl)
 		}
+	}
+}
+
+func TestLoad_InvalidNewContent_ReturnsError(t *testing.T) {
+	const wolf = `"name": "Wolf", "maxHp": 50, "speed": 4`
+	cases := []struct {
+		name string
+		file string
+		json string
+		want string
+	}{
+		{
+			name: "loot of unknown item",
+			file: "monsters.json",
+			json: `{"wolf": {` + wolf + `, "loot": [{"item": "excalibur", "chance": 0.5}]}}`,
+			want: "unknown item",
+		},
+		{
+			name: "loot chance above 1",
+			file: "monsters.json",
+			json: `{"wolf": {` + wolf + `, "loot": [{"item": "potion", "chance": 1.5}]}}`,
+			want: "chance",
+		},
+		{
+			name: "unknown monster ability kind",
+			file: "monsters.json",
+			json: `{"wolf": {` + wolf + `, "abilities": [{"id": "fly", "name": "Fly", "kind": "fly", "range": 5}]}}`,
+			want: "unknown kind",
+		},
+		{
+			name: "charge with minRange >= range",
+			file: "monsters.json",
+			json: `{"wolf": {` + wolf + `, "abilities": [{"id": "c", "name": "Charge", "kind": "charge", "range": 3, "minRange": 5}]}}`,
+			want: "minRange",
+		},
+		{
+			name: "slow magnitude above 1",
+			file: "classes.json",
+			json: `{"mage": {"name": "Mage", "baseHp": 80, "abilities": [{"id": "nova", "name": "Nova", "kind": "aoe", "range": 3, "power": 5,
+				"effect": {"kind": "slow", "duration": 4, "magnitude": 2}}]}}`,
+			want: "magnitude",
+		},
+		{
+			name: "buff without effect",
+			file: "classes.json",
+			json: `{"warrior": {"name": "Warrior", "baseHp": 120, "abilities": [{"id": "wall", "name": "Wall", "kind": "buff"}]}}`,
+			want: "needs an effect",
+		},
+		{
+			name: "unknown starting item",
+			file: "classes.json",
+			json: `{"warrior": {"name": "Warrior", "baseHp": 120, "startingItems": ["excalibur"]}}`,
+			want: "starting item",
+		},
+		{
+			name: "item with unknown slot",
+			file: "items.json",
+			json: `{"hat": {"name": "Hat", "slot": "head"}}`,
+			want: "unknown slot",
+		},
+		{
+			name: "consumable that does nothing",
+			file: "items.json",
+			json: `{"water": {"name": "Water", "slot": "consumable"}}`,
+			want: "must heal or restore mana",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			fsys := validFiles()
+			fsys[tc.file] = &fstest.MapFile{Data: []byte(tc.json)}
+
+			// Act
+			_, err := Load(fsys)
+
+			// Assert
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want an error mentioning %q", err, tc.want)
+			}
+		})
 	}
 }

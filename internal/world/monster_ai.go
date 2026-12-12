@@ -45,6 +45,12 @@ func (w *World) chase(m *Monster, dt float64) {
 		w.evade(m)
 		return
 	}
+	if m.stunned() {
+		return // no moving, no biting
+	}
+	if w.useMonsterAbility(m, p) {
+		return // the ability took this tick
+	}
 
 	if m.Pos.Dist(p.Pos) > m.stats.BiteRange {
 		// Move toward the target around walls (monster_nav.go). If no path
@@ -78,12 +84,15 @@ func (w *World) returnHome(m *Monster, dt float64) {
 	m.Pos = m.Pos.Add(dir.Scale(step))
 }
 
-// damagePlayer applies damage to a player. A killed player respawns at the
-// world spawn with full health and mana, and monsters chasing them give up.
-func (w *World) damagePlayer(source EntityID, p *Player, amount int) {
+// damagePlayer applies damage to a player (after shields) and reports whether
+// it killed them. A killed player respawns at the world spawn with full
+// health and mana, no effects, and monsters chasing them move on.
+func (w *World) damagePlayer(source EntityID, p *Player, amount int) bool {
+	amount = p.mitigate(amount)
 	p.HP -= amount
 	killed := p.HP <= 0
 	if killed {
+		p.effects = nil
 		p.HP = p.MaxHP
 		p.Mana = float64(p.MaxMana)
 		p.Pos = w.spawn
@@ -95,4 +104,5 @@ func (w *World) damagePlayer(source EntityID, p *Player, amount int) {
 		Amount: amount,
 		Killed: killed,
 	})
+	return killed
 }

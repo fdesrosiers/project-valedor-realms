@@ -20,7 +20,7 @@ import (
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	tickRate := flag.Int("tick", 20, "simulation ticks per second")
-	contentDir := flag.String("content", "content", "directory with monsters.json, classes.json and zone1.json")
+	contentDir := flag.String("content", "content", "directory with monsters.json, classes.json, items.json and zone1.json")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -31,13 +31,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	w.Seed(uint64(time.Now().UnixNano())) // different loot rolls every run
+	for id, it := range c.Items {
+		w.AddItem(it.Item(id))
+	}
 	for id, cl := range c.Classes {
 		w.AddClass(cl.Stats(id))
 	}
 	for _, s := range c.Zone.Spawns {
 		w.Spawn(c.Monsters[s.Monster].Stats(s.Monster), world.Vec2{X: s.X, Y: s.Y})
 	}
-	log.Printf("loaded %d classes, %d monster kinds, %d spawns", len(c.Classes), len(c.Monsters), len(c.Zone.Spawns))
+	log.Printf("loaded %d classes, %d items, %d monster kinds, %d spawns", len(c.Classes), len(c.Items), len(c.Monsters), len(c.Zone.Spawns))
 	g := game.New(w, *tickRate)
 	go g.Run(ctx)
 

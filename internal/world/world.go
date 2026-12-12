@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"sort"
 )
 
@@ -34,11 +35,12 @@ var palette = []string{"#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#
 
 // Entity holds what every living thing in the world has in common.
 type Entity struct {
-	ID    EntityID
-	Name  string
-	Pos   Vec2
-	HP    int
-	MaxHP int
+	ID      EntityID
+	Name    string
+	Pos     Vec2
+	HP      int
+	MaxHP   int
+	effects []activeEffect // buffs and debuffs, see effects.go
 }
 
 type Player struct {
@@ -51,24 +53,29 @@ type Player struct {
 	nextAttackAt   float64
 	abilityReadyAt map[string]float64
 	Level          int
-	XP             int // total XP earned since level 1
+	XP             int                 // total XP earned since level 1
+	bag            []string            // item IDs, see items.go
+	equipment      map[ItemSlot]string // slot -> item ID
+	gearAttack     int                 // attack bonus from equipment, kept by recalcStats
+	party          *Party              // nil when not in a party, see party.go
 }
 
 type Monster struct {
 	Entity
-	Kind       string               // "wolf"
-	spawn      Vec2                 // where it respawns
-	dead       bool                 // dead monsters are hidden and cannot be attacked
-	respawnAt  float64              // world time when it comes back
-	ai         aiState              // what the monster is doing
-	target     EntityID             // the player it is chasing
-	nextBiteAt float64              // world time when it may bite again
-	attackers  map[EntityID]bool    // players who hit it since it was last at full health
-	threat     map[EntityID]float64 // aggro per player, see threat.go
-	path       []Vec2               // waypoints toward the target, see monster_nav.go
-	pathGoal   Tile                 // the target's tile when path was computed
-	repathAt   float64              // world time of the next allowed path search
-	stats      MonsterStats
+	Kind           string               // "wolf"
+	spawn          Vec2                 // where it respawns
+	dead           bool                 // dead monsters are hidden and cannot be attacked
+	respawnAt      float64              // world time when it comes back
+	ai             aiState              // what the monster is doing
+	target         EntityID             // the player it is chasing
+	nextBiteAt     float64              // world time when it may bite again
+	attackers      map[EntityID]bool    // players who hit it since it was last at full health
+	threat         map[EntityID]float64 // aggro per player, see threat.go
+	path           []Vec2               // waypoints toward the target, see monster_nav.go
+	pathGoal       Tile                 // the target's tile when path was computed
+	repathAt       float64              // world time of the next allowed path search
+	abilityReadyAt map[string]float64   // elite abilities, see monster_abilities.go
+	stats          MonsterStats
 }
 
 // MonsterStats is everything that makes one kind of monster different from
@@ -84,25 +91,35 @@ type MonsterStats struct {
 	LeashRadius  float64
 	XP           int
 	RespawnDelay float64
+	Loot         []LootEntry      // rolled when the monster dies, see items.go
+	Elite        bool             // tougher monster with special abilities
+	Abilities    []MonsterAbility // see monster_abilities.go
 }
 
 // World is the authoritative simulation of one zone.
 // It is NOT safe for concurrent use: a single goroutine (the game loop) owns it.
 type World struct {
-	grid      *Grid
-	spawn     Vec2
-	speed     float64
-	players   map[EntityID]*Player
-	monsters  map[EntityID]*Monster
-	classes   map[string]ClassStats
-	tick      uint64
-	now       float64 // seconds of simulated time since the world started
-	events    []any
-	nextColor int
-	nextMonID int
+	grid       *Grid
+	spawn      Vec2
+	speed      float64
+	players    map[EntityID]*Player
+	monsters   map[EntityID]*Monster
+	classes    map[string]ClassStats
+	items      map[string]Item
+	loot       map[EntityID]*GroundLoot
+	invites    map[EntityID]invite // invitee -> pending party invite
+	pcg        *rand.PCG           // seeded source for loot rolls (see Seed)
+	rng        *rand.Rand
+	tick       uint64
+	now        float64 // seconds of simulated time since the world started
+	events     []any
+	nextColor  int
+	nextMonID  int
+	nextLootID int
 }
 
 func New(grid *Grid, spawn Vec2) *World {
+	pcg := rand.NewPCG(1, 2) // fixed default seed: tests are reproducible
 	return &World{
 		grid:     grid,
 		spawn:    spawn,
@@ -110,6 +127,11 @@ func New(grid *Grid, spawn Vec2) *World {
 		players:  make(map[EntityID]*Player),
 		monsters: make(map[EntityID]*Monster),
 		classes:  make(map[string]ClassStats),
+		items:    make(map[string]Item),
+		loot:     make(map[EntityID]*GroundLoot),
+		invites:  make(map[EntityID]invite),
+		pcg:      pcg,
+		rng:      rand.New(pcg),
 	}
 }
 
@@ -147,14 +169,22 @@ func (w *World) JoinAs(id EntityID, name, classID string) (*Player, error) {
 		Mana:           float64(class.BaseMana),
 		MaxMana:        class.BaseMana,
 		abilityReadyAt: make(map[string]float64),
+		equipment:      make(map[ItemSlot]string),
 		Level:          1,
 	}
 	w.nextColor++
 	w.players[id] = p
+	for _, itemID := range class.StartingItems {
+		if _, known := w.items[itemID]; known && len(p.bag) < BagSize {
+			p.bag = append(p.bag, itemID)
+		}
+	}
 	return p, nil
 }
 
 func (w *World) Leave(id EntityID) {
+	w.leaveParty(id) // before deleting: party bookkeeping needs the player
+	w.dropInvites(id)
 	delete(w.players, id)
 	w.forgetPlayer(id)
 }
@@ -171,11 +201,12 @@ func (w *World) Spawn(stats MonsterStats, pos Vec2) EntityID {
 			HP:    stats.MaxHP,
 			MaxHP: stats.MaxHP,
 		},
-		Kind:      stats.Kind,
-		spawn:     pos,
-		attackers: make(map[EntityID]bool),
-		threat:    make(map[EntityID]float64),
-		stats:     stats,
+		Kind:           stats.Kind,
+		spawn:          pos,
+		attackers:      make(map[EntityID]bool),
+		threat:         make(map[EntityID]float64),
+		abilityReadyAt: make(map[string]float64),
+		stats:          stats,
 	}
 	return id
 }
@@ -212,13 +243,17 @@ func (w *World) Tick(dt float64) {
 	w.tick++
 	w.now += dt
 	w.respawnMonsters()
+	w.despawnLoot()
+	w.expireInvites()
+	w.updateEffects()
 	w.updateMonsters(dt)
 	w.regenerateMana(dt)
 	for _, p := range w.players {
-		if p.input.IsZero() {
+		factor := p.speedFactor() // slowed or stunned players move less
+		if p.input.IsZero() || factor == 0 {
 			continue
 		}
-		delta := p.input.Scale(w.speed * dt)
+		delta := p.input.Scale(w.speed * factor * dt)
 		// Resolve each axis separately so players slide along walls.
 		p.Pos = w.moveX(p.Pos, delta.X)
 		p.Pos = w.moveY(p.Pos, delta.Y)
@@ -236,6 +271,9 @@ func (w *World) Attack(attackerID, targetID EntityID) error {
 	if !ok || m.dead {
 		return ErrTargetNotFound
 	}
+	if p.stunned() {
+		return ErrStunned
+	}
 	if w.now < p.nextAttackAt {
 		return ErrOnCooldown
 	}
@@ -244,13 +282,14 @@ func (w *World) Attack(attackerID, targetID EntityID) error {
 	}
 
 	p.nextAttackAt = w.now + AttackCooldown
-	w.hitMonster(p, m, attackDamage(p.Level))
+	w.hitMonster(p, m, attackDamage(p.Level)+p.attackBonus())
 	return nil
 }
 
 // hitMonster applies player damage to a monster, triggers aggro, records
 // DamageDealt, and rewards kill XP when the monster dies.
 func (w *World) hitMonster(p *Player, m *Monster, damage int) {
+	damage = m.mitigate(damage)
 	m.HP -= damage
 	m.attackers[p.ID] = true
 	killed := m.HP <= 0
@@ -261,6 +300,7 @@ func (w *World) hitMonster(p *Player, m *Monster, damage int) {
 		m.respawnAt = w.now + m.stats.RespawnDelay
 		m.ai = aiIdle
 		m.target = ""
+		m.effects = nil // death removes every buff and debuff
 		clear(m.threat)
 	} else {
 		// Aggro: damage is threat; the monster chases whoever tops its table.
@@ -274,6 +314,7 @@ func (w *World) hitMonster(p *Player, m *Monster, damage int) {
 	})
 	if killed {
 		w.rewardKill(m)
+		w.dropLoot(m)
 	}
 }
 
@@ -283,6 +324,7 @@ func (w *World) respawnMonsters() {
 			m.dead = false
 			m.HP = m.MaxHP
 			m.Pos = m.spawn
+			clear(m.abilityReadyAt)
 		}
 	}
 }
@@ -373,22 +415,26 @@ type PlayerState struct {
 	XP        int
 	XPNext    int                // total XP needed for the next level, 0 at max level
 	Cooldowns map[string]float64 // remaining seconds for active cooldowns
+	Effects   []EffectState      // active buffs and debuffs, sorted by ID
 }
 
 type MonsterState struct {
-	ID     EntityID
-	Kind   string
-	Name   string
-	Pos    Vec2
-	HP     int
-	MaxHP  int
-	Target EntityID // player being chased, empty when idle or returning
+	ID      EntityID
+	Kind    string
+	Name    string
+	Pos     Vec2
+	HP      int
+	MaxHP   int
+	Target  EntityID // player being chased, empty when idle or returning
+	Effects []EffectState
+	Elite   bool
 }
 
 type Snapshot struct {
 	Tick     uint64
 	Players  []PlayerState // sorted by ID for deterministic output
 	Monsters []MonsterState
+	Loot     []LootState
 }
 
 func (w *World) Snapshot() Snapshot {
@@ -404,10 +450,11 @@ func (w *World) Snapshot() Snapshot {
 		if m.dead {
 			continue
 		}
-		s.Monsters = append(s.Monsters, monsterState(m))
+		s.Monsters = append(s.Monsters, monsterState(m, w.now))
 	}
 	sort.Slice(s.Players, func(i, j int) bool { return s.Players[i].ID < s.Players[j].ID })
 	sort.Slice(s.Monsters, func(i, j int) bool { return s.Monsters[i].ID < s.Monsters[j].ID })
+	s.Loot = w.lootStates()
 	return s
 }
 
@@ -439,9 +486,13 @@ func (w *World) playerState(p *Player) PlayerState {
 		Mana: int(p.Mana), MaxMana: p.MaxMana,
 		Level: p.Level, XP: p.XP, XPNext: xpForNextLevel(p.Level),
 		Cooldowns: cds,
+		Effects:   p.effectStates(w.now),
 	}
 }
 
-func monsterState(m *Monster) MonsterState {
-	return MonsterState{ID: m.ID, Kind: m.Kind, Name: m.Name, Pos: m.Pos, HP: m.HP, MaxHP: m.MaxHP, Target: m.target}
+func monsterState(m *Monster, now float64) MonsterState {
+	return MonsterState{
+		ID: m.ID, Kind: m.Kind, Name: m.Name, Pos: m.Pos, HP: m.HP, MaxHP: m.MaxHP,
+		Target: m.target, Effects: m.effectStates(now), Elite: m.stats.Elite,
+	}
 }

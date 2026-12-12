@@ -30,7 +30,8 @@ type Attack struct {
 	Target string `json:"target"`
 }
 
-// Cast asks to use a class ability (optionally targeting a monster ID).
+// Cast asks to use a class ability. Target is a monster ID for damage
+// abilities, a player ID (or empty for self) for heals.
 type Cast struct {
 	Ability string `json:"ability"`
 	Target  string `json:"target,omitempty"`
@@ -48,12 +49,46 @@ type Input struct {
 	DY float64 `json:"dy"`
 }
 
+// PartyInvite asks to invite another player (by ID) to your party.
+type PartyInvite struct {
+	Target string `json:"target"`
+}
+
+// PartyAccept, PartyDecline and PartyLeave carry no data.
+type (
+	PartyAccept  struct{}
+	PartyDecline struct{}
+	PartyLeave   struct{}
+)
+
+// Pickup asks to pick up a loot bag lying on the ground.
+type Pickup struct {
+	Loot string `json:"loot"`
+}
+
+// UseItem uses the item at an index of the bag (drink or equip).
+type UseItem struct {
+	Index int `json:"index"`
+}
+
+// Unequip moves an equipped item ("weapon", "armor", "trinket") to the bag.
+type Unequip struct {
+	Slot string `json:"slot"`
+}
+
 // registry maps a message type to a function creating an empty struct for it.
 var registry = map[string]func() any{
-	TypeJoin:   func() any { return &Join{} },
-	TypeInput:  func() any { return &Input{} },
-	TypeAttack: func() any { return &Attack{} },
-	TypeCast:   func() any { return &Cast{} },
+	TypeJoin:         func() any { return &Join{} },
+	TypeInput:        func() any { return &Input{} },
+	TypeAttack:       func() any { return &Attack{} },
+	TypeCast:         func() any { return &Cast{} },
+	TypePartyInvite:  func() any { return &PartyInvite{} },
+	TypePartyAccept:  func() any { return &PartyAccept{} },
+	TypePartyDecline: func() any { return &PartyDecline{} },
+	TypePartyLeave:   func() any { return &PartyLeave{} },
+	TypePickup:       func() any { return &Pickup{} },
+	TypeUseItem:      func() any { return &UseItem{} },
+	TypeUnequip:      func() any { return &Unequip{} },
 }
 
 // DecodeClient parses a raw client message and returns a pointer to the

@@ -56,6 +56,16 @@ type castCmd struct {
 	target  world.EntityID
 }
 
+// actionCmd is a generic player action that the world may refuse. Instead of
+// one struct + one handler per action (party, loot, items...), the public
+// method captures the world call in a closure. The closure still only RUNS on
+// the game loop goroutine, so the "only the loop touches World" rule holds.
+type actionCmd struct {
+	id     world.EntityID
+	action string // protocol message type, echoed in action_failed
+	do     func(w *world.World) error
+}
+
 type Game struct {
 	world    *world.World
 	tickRate int
@@ -117,6 +127,45 @@ func (g *Game) Cast(id world.EntityID, ability string, target world.EntityID) {
 	g.submit(castCmd{id: id, ability: ability, target: target})
 }
 
+// PartyInvite invites another player to the caller's party.
+func (g *Game) PartyInvite(id, target world.EntityID) {
+	g.act(id, protocol.TypePartyInvite, func(w *world.World) error { return w.Invite(id, target) })
+}
+
+// PartyAccept accepts the caller's pending party invite.
+func (g *Game) PartyAccept(id world.EntityID) {
+	g.act(id, protocol.TypePartyAccept, func(w *world.World) error { return w.AcceptInvite(id) })
+}
+
+// PartyDecline refuses the caller's pending party invite.
+func (g *Game) PartyDecline(id world.EntityID) {
+	g.act(id, protocol.TypePartyDecline, func(w *world.World) error { return w.DeclineInvite(id) })
+}
+
+// PartyLeave makes the caller leave their party.
+func (g *Game) PartyLeave(id world.EntityID) {
+	g.act(id, protocol.TypePartyLeave, func(w *world.World) error { return w.LeaveParty(id) })
+}
+
+// Pickup picks up a loot bag.
+func (g *Game) Pickup(id, loot world.EntityID) {
+	g.act(id, protocol.TypePickup, func(w *world.World) error { return w.PickUp(id, loot) })
+}
+
+// UseItem drinks or equips the item at a bag index.
+func (g *Game) UseItem(id world.EntityID, index int) {
+	g.act(id, protocol.TypeUseItem, func(w *world.World) error { return w.UseItem(id, index) })
+}
+
+// Unequip moves an equipped item back to the bag.
+func (g *Game) Unequip(id world.EntityID, slot string) {
+	g.act(id, protocol.TypeUnequip, func(w *world.World) error { return w.Unequip(id, world.ItemSlot(slot)) })
+}
+
+func (g *Game) act(id world.EntityID, action string, do func(w *world.World) error) {
+	g.submit(actionCmd{id: id, action: action, do: do})
+}
+
 func (g *Game) submit(c command) bool {
 	select {
 	case g.cmds <- c:
@@ -138,6 +187,10 @@ func (g *Game) handle(c command) {
 		g.handleAttack(c)
 	case castCmd:
 		g.handleCast(c)
+	case actionCmd:
+		if err := c.do(g.world); err != nil {
+			g.sendFailure(c.id, c.action, err)
+		}
 	}
 }
 
@@ -145,13 +198,96 @@ func (g *Game) step() {
 	g.world.Tick(1.0 / float64(g.tickRate))
 	// Events first, then state: the client must see the damage on the
 	// monster before the state that may remove it (killing blow).
+	inventorySent := make(map[world.EntityID]bool)
 	for _, e := range g.world.DrainEvents() {
+		g.deliver(e, inventorySent)
+	}
+	msg := encodeState(g.world.Snapshot())
+	g.broadcast(msg, "")
+}
+
+// deliver routes one domain event: most are broadcast, but party and
+// inventory events concern a single player and go only to them.
+func (g *Game) deliver(e any, inventorySent map[world.EntityID]bool) {
+	switch e := e.(type) {
+	case world.PartyInvited:
+		g.sendTo(e.To, protocol.PartyInviteReceived{Type: protocol.TypePartyInvite, From: string(e.From), Name: e.FromName})
+	case world.PartyDeclined:
+		g.sendTo(e.From, protocol.PartyDeclined{Type: protocol.TypePartyDeclined, ID: string(e.By), Name: e.ByName})
+	case world.PartyUpdate:
+		members := make([]string, len(e.Members))
+		for i, m := range e.Members {
+			members[i] = string(m)
+		}
+		g.sendTo(e.Player, protocol.Party{Type: protocol.TypeParty, Leader: string(e.Leader), Members: members})
+	case world.ItemLooted:
+		g.sendTo(e.Player, protocol.ItemLooted{Type: protocol.TypeItemLooted, Item: e.Item, Name: e.Name})
+	case world.InventoryChanged:
+		// Several changes in one tick (loot + equip...) need one message only:
+		// it carries the full, final inventory anyway.
+		if !inventorySent[e.Player] {
+			inventorySent[e.Player] = true
+			if inv, ok := g.inventory(e.Player); ok {
+				g.sendTo(e.Player, inv)
+			}
+		}
+	default:
 		if msg, ok := encodeEvent(e); ok {
 			g.broadcast(msg, "")
 		}
 	}
-	msg := encodeState(g.world.Snapshot())
-	g.broadcast(msg, "")
+}
+
+// sendTo encodes v and sends it to one connected player, if still there.
+func (g *Game) sendTo(id world.EntityID, v any) {
+	if s, ok := g.clients[id]; ok {
+		s.Send(mustJSON(v))
+	}
+}
+
+func (g *Game) inventory(id world.EntityID) (protocol.Inventory, bool) {
+	bag, equipped, ok := g.world.Inventory(id)
+	if !ok {
+		return protocol.Inventory{}, false
+	}
+	inv := protocol.Inventory{
+		Type:      protocol.TypeInventory,
+		Bag:       make([]protocol.ItemInfo, len(bag)),
+		Equipment: make(map[string]protocol.ItemInfo, len(equipped)),
+		BagSize:   world.BagSize,
+	}
+	for i, it := range bag {
+		inv.Bag[i] = itemInfo(it)
+	}
+	for slot, it := range equipped {
+		inv.Equipment[string(slot)] = itemInfo(it)
+	}
+	return inv, true
+}
+
+func itemInfo(it world.Item) protocol.ItemInfo {
+	return protocol.ItemInfo{
+		ID: it.ID, Name: it.Name, Slot: string(it.Slot), Attack: it.Attack,
+		BonusHP: it.BonusHP, BonusMana: it.BonusMana, Heal: it.Heal, RestoreMana: it.RestoreMana,
+	}
+}
+
+func effectInfo(e *world.EffectSpec) *protocol.EffectInfo {
+	if e == nil {
+		return nil
+	}
+	return &protocol.EffectInfo{Kind: string(e.Kind), Duration: e.Duration, Magnitude: e.Magnitude}
+}
+
+func activeEffects(fx []world.EffectState) []protocol.ActiveEffect {
+	if len(fx) == 0 {
+		return nil
+	}
+	out := make([]protocol.ActiveEffect, len(fx))
+	for i, e := range fx {
+		out[i] = protocol.ActiveEffect{ID: e.ID, Kind: string(e.Kind), Remaining: e.Remaining}
+	}
+	return out
 }
 
 func (g *Game) welcome(id world.EntityID) []byte {
@@ -169,6 +305,7 @@ func (g *Game) welcome(id world.EntityID) []byte {
 			abilities[i] = protocol.AbilityInfo{
 				ID: a.ID, Name: a.Name, Kind: string(a.Kind),
 				ManaCost: a.ManaCost, Cooldown: a.Cooldown, Range: a.Range, Power: a.Power,
+				Effect: effectInfo(a.Effect),
 			}
 		}
 	}
@@ -183,6 +320,10 @@ func encodeState(s world.Snapshot) []byte {
 		Tick:     s.Tick,
 		Players:  make([]protocol.PlayerState, len(s.Players)),
 		Monsters: make([]protocol.MonsterState, len(s.Monsters)),
+		Loot:     make([]protocol.LootState, len(s.Loot)),
+	}
+	for i, l := range s.Loot {
+		msg.Loot[i] = protocol.LootState{ID: string(l.ID), Item: l.Item, Name: l.Name, X: l.Pos.X, Y: l.Pos.Y}
 	}
 	for i, p := range s.Players {
 		msg.Players[i] = protocol.PlayerState{
@@ -191,13 +332,16 @@ func encodeState(s world.Snapshot) []byte {
 			Mana: p.Mana, MaxMana: p.MaxMana,
 			Level: p.Level, XP: p.XP, XPNext: p.XPNext,
 			Cooldowns: p.Cooldowns,
+			Effects:   activeEffects(p.Effects),
 		}
 	}
 	for i, m := range s.Monsters {
 		msg.Monsters[i] = protocol.MonsterState{
 			ID: string(m.ID), Kind: m.Kind, Name: m.Name,
 			X: m.Pos.X, Y: m.Pos.Y, HP: m.HP, MaxHP: m.MaxHP,
-			Target: string(m.Target),
+			Target:  string(m.Target),
+			Effects: activeEffects(m.Effects),
+			Elite:   m.Elite,
 		}
 	}
 	return mustJSON(msg)
@@ -242,6 +386,9 @@ func (g *Game) handleJoin(c joinCmd) {
 	g.broadcast(msg, id)
 
 	c.sender.Send(g.welcome(id))
+	if inv, ok := g.inventory(id); ok {
+		c.sender.Send(mustJSON(inv)) // starting items
+	}
 	c.reply <- joinResult{id: id}
 	log.Printf("%s joined as %q", id, name)
 }
@@ -264,31 +411,24 @@ func (g *Game) handleLeave(c leaveCmd) {
 }
 
 func (g *Game) handleAttack(c attackCmd) {
-	err := g.world.Attack(c.id, c.target)
-	if err == nil {
-		return // success: the DamageDealt event is sent at the next step
-	}
-	if s, ok := g.clients[c.id]; ok {
-		s.Send(mustJSON(protocol.ActionFailed{
-			Type:   protocol.TypeActionFailed,
-			Action: protocol.TypeAttack,
-			Reason: reasonFor(err),
-		}))
-	}
+	if err := g.world.Attack(c.id, c.target); err != nil {
+		g.sendFailure(c.id, protocol.TypeAttack, err)
+	} // success: the DamageDealt event is sent at the next step
 }
 
 func (g *Game) handleCast(c castCmd) {
-	err := g.world.Cast(c.id, c.ability, c.target)
-	if err == nil {
-		return // success: events are broadcast at the next step
-	}
-	if s, ok := g.clients[c.id]; ok {
-		s.Send(mustJSON(protocol.ActionFailed{
-			Type:   protocol.TypeActionFailed,
-			Action: protocol.TypeCast,
-			Reason: reasonFor(err),
-		}))
-	}
+	if err := g.world.Cast(c.id, c.ability, c.target); err != nil {
+		g.sendFailure(c.id, protocol.TypeCast, err)
+	} // success: events are broadcast at the next step
+}
+
+// sendFailure tells only the actor why their action was refused.
+func (g *Game) sendFailure(id world.EntityID, action string, err error) {
+	g.sendTo(id, protocol.ActionFailed{
+		Type:   protocol.TypeActionFailed,
+		Action: action,
+		Reason: reasonFor(err),
+	})
 }
 
 // reasonFor turns a domain error into a stable code for the client.
@@ -306,6 +446,20 @@ func reasonFor(err error) string {
 		return protocol.ReasonUnknownAbility
 	case errors.Is(err, world.ErrFullHealth):
 		return protocol.ReasonFullHealth
+	case errors.Is(err, world.ErrStunned):
+		return protocol.ReasonStunned
+	case errors.Is(err, world.ErrAlreadyInParty):
+		return protocol.ReasonAlreadyInParty
+	case errors.Is(err, world.ErrPartyFull):
+		return protocol.ReasonPartyFull
+	case errors.Is(err, world.ErrNoInvite):
+		return protocol.ReasonNoInvite
+	case errors.Is(err, world.ErrNotInParty):
+		return protocol.ReasonNotInParty
+	case errors.Is(err, world.ErrBagFull):
+		return protocol.ReasonBagFull
+	case errors.Is(err, world.ErrInvalidItem):
+		return protocol.ReasonInvalidItem
 	default:
 		return protocol.ReasonUnknown
 	}
@@ -340,6 +494,17 @@ func encodeEvent(e any) ([]byte, bool) {
 			X:       e.Pos.X,
 			Y:       e.Pos.Y,
 			Range:   e.Range,
+		}), true
+	case world.EffectApplied:
+		return mustJSON(protocol.EffectApplied{
+			Type: protocol.TypeEffectApplied, Target: string(e.Target), Source: string(e.Source),
+			ID: e.ID, Kind: string(e.Kind), Duration: e.Duration,
+		}), true
+	case world.MonsterAbilityUsed:
+		return mustJSON(protocol.MonsterAbility{
+			Type: protocol.TypeMonsterAbility, Source: string(e.Monster), Ability: e.Ability,
+			Name: e.Name, Kind: e.Kind, Target: string(e.Target),
+			FromX: e.From.X, FromY: e.From.Y, X: e.Pos.X, Y: e.Pos.Y, Range: e.Range,
 		}), true
 	case world.LeveledUp:
 		return mustJSON(protocol.LevelUp{

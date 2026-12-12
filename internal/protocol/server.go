@@ -27,16 +27,46 @@ const (
 	TypeAbilityCast  = "ability_cast"
 	TypeActionFailed = "action_failed"
 	TypeLevelUp      = "level_up"
+
+	// Status effects, parties, loot, elites.
+	TypeEffectApplied  = "effect_applied"
+	TypePartyInvite    = "party_invite" // C->S (data.target) and S->C (from, name)
+	TypePartyAccept    = "party_accept"
+	TypePartyDecline   = "party_decline"
+	TypePartyLeave     = "party_leave"
+	TypeParty          = "party"
+	TypePartyDeclined  = "party_declined"
+	TypePickup         = "pickup"
+	TypeUseItem        = "use_item"
+	TypeUnequip        = "unequip"
+	TypeInventory      = "inventory"
+	TypeItemLooted     = "item_looted"
+	TypeMonsterAbility = "monster_ability"
 )
 
 type AbilityInfo struct {
-	ID       string  `json:"id"`
-	Name     string  `json:"name"`
-	Kind     string  `json:"kind"`
-	ManaCost int     `json:"manaCost"`
-	Cooldown float64 `json:"cooldown"`
-	Range    float64 `json:"range"`
-	Power    int     `json:"power"`
+	ID       string      `json:"id"`
+	Name     string      `json:"name"`
+	Kind     string      `json:"kind"`
+	ManaCost int         `json:"manaCost"`
+	Cooldown float64     `json:"cooldown"`
+	Range    float64     `json:"range"`
+	Power    int         `json:"power"`
+	Effect   *EffectInfo `json:"effect,omitempty"`
+}
+
+// EffectInfo describes an ability's status effect (for tooltips).
+type EffectInfo struct {
+	Kind      string  `json:"kind"`
+	Duration  float64 `json:"duration"`
+	Magnitude float64 `json:"magnitude,omitempty"`
+}
+
+// ActiveEffect is a buff or debuff currently on an entity.
+type ActiveEffect struct {
+	ID        string  `json:"id"`
+	Kind      string  `json:"kind"`
+	Remaining float64 `json:"remaining"`
 }
 
 type Welcome struct {
@@ -64,6 +94,16 @@ type State struct {
 	Tick     uint64         `json:"tick"`
 	Players  []PlayerState  `json:"players"`
 	Monsters []MonsterState `json:"monsters"`
+	Loot     []LootState    `json:"loot"`
+}
+
+// LootState is an item bag lying on the ground.
+type LootState struct {
+	ID   string  `json:"id"`
+	Item string  `json:"item"`
+	Name string  `json:"name"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
 }
 
 type PlayerState struct {
@@ -81,17 +121,20 @@ type PlayerState struct {
 	XP        int                `json:"xp"`
 	XPNext    int                `json:"xpNext"`
 	Cooldowns map[string]float64 `json:"cooldowns,omitempty"`
+	Effects   []ActiveEffect     `json:"effects,omitempty"`
 }
 
 type MonsterState struct {
-	ID     string  `json:"id"`
-	Kind   string  `json:"kind"`
-	Name   string  `json:"name"`
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	HP     int     `json:"hp"`
-	MaxHP  int     `json:"maxHp"`
-	Target string  `json:"target,omitempty"` // player the monster is chasing
+	ID      string         `json:"id"`
+	Kind    string         `json:"kind"`
+	Name    string         `json:"name"`
+	X       float64        `json:"x"`
+	Y       float64        `json:"y"`
+	HP      int            `json:"hp"`
+	MaxHP   int            `json:"maxHp"`
+	Target  string         `json:"target,omitempty"` // player the monster is chasing
+	Effects []ActiveEffect `json:"effects,omitempty"`
+	Elite   bool           `json:"elite,omitempty"`
 }
 
 // Damage is broadcast to everyone when an entity takes damage.
@@ -143,5 +186,86 @@ const (
 	ReasonNotEnoughMana  = "not_enough_mana"
 	ReasonUnknownAbility = "unknown_ability"
 	ReasonFullHealth     = "full_health"
+	ReasonStunned        = "stunned"
+	ReasonAlreadyInParty = "already_in_party"
+	ReasonPartyFull      = "party_full"
+	ReasonNoInvite       = "no_invite"
+	ReasonNotInParty     = "not_in_party"
+	ReasonBagFull        = "bag_full"
+	ReasonInvalidItem    = "invalid_item"
 	ReasonUnknown        = "unknown"
 )
+
+// EffectApplied is broadcast when a buff or debuff lands on someone.
+type EffectApplied struct {
+	Type     string  `json:"type"`
+	Target   string  `json:"target"`
+	Source   string  `json:"source"`
+	ID       string  `json:"id"`
+	Kind     string  `json:"kind"`
+	Duration float64 `json:"duration"`
+}
+
+// PartyInviteReceived is sent to a player who was invited to a party.
+type PartyInviteReceived struct {
+	Type string `json:"type"`
+	From string `json:"from"`
+	Name string `json:"name"`
+}
+
+// Party is sent to a player whenever their party changes. Members is empty
+// when they are no longer in a party.
+type Party struct {
+	Type    string   `json:"type"`
+	Leader  string   `json:"leader,omitempty"`
+	Members []string `json:"members"`
+}
+
+// PartyDeclined tells an inviter that their invite was refused.
+type PartyDeclined struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// ItemInfo describes one item in an inventory.
+type ItemInfo struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Slot        string `json:"slot"`
+	Attack      int    `json:"attack,omitempty"`
+	BonusHP     int    `json:"bonusHp,omitempty"`
+	BonusMana   int    `json:"bonusMana,omitempty"`
+	Heal        int    `json:"heal,omitempty"`
+	RestoreMana int    `json:"restoreMana,omitempty"`
+}
+
+// Inventory is sent to a player when their bag or equipment changes.
+type Inventory struct {
+	Type      string              `json:"type"`
+	Bag       []ItemInfo          `json:"bag"`
+	Equipment map[string]ItemInfo `json:"equipment"`
+	BagSize   int                 `json:"bagSize"`
+}
+
+// ItemLooted is sent to the player who picked up an item.
+type ItemLooted struct {
+	Type string `json:"type"`
+	Item string `json:"item"`
+	Name string `json:"name"`
+}
+
+// MonsterAbility is broadcast when a monster uses a special ability.
+type MonsterAbility struct {
+	Type    string  `json:"type"`
+	Source  string  `json:"source"`
+	Ability string  `json:"ability"`
+	Name    string  `json:"name"`
+	Kind    string  `json:"kind"`
+	Target  string  `json:"target,omitempty"`
+	FromX   float64 `json:"fromX"`
+	FromY   float64 `json:"fromY"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Range   float64 `json:"range,omitempty"`
+}

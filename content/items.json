@@ -1,0 +1,9 @@
+{
+  "minor_healing_potion": { "name": "Minor Healing Potion", "slot": "consumable", "heal": 40 },
+  "mana_potion":          { "name": "Mana Potion",          "slot": "consumable", "restoreMana": 50 },
+  "rusty_sword":          { "name": "Rusty Sword",          "slot": "weapon",  "attack": 3 },
+  "apprentice_wand":      { "name": "Apprentice Wand",      "slot": "weapon",  "attack": 2, "bonusMana": 25 },
+  "wolf_hide_vest":       { "name": "Wolf Hide Vest",       "slot": "armor",   "bonusHp": 15 },
+  "alpha_pelt_cloak":     { "name": "Alpha Pelt Cloak",     "slot": "armor",   "bonusHp": 30, "bonusMana": 10 },
+  "alpha_fang":           { "name": "Alpha Fang",           "slot": "trinket", "attack": 5, "bonusHp": 10 }
+}

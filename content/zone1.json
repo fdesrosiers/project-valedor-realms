@@ -6,6 +6,8 @@
     { "monster": "wolf", "x": 22.5, "y": 18.5 },
     { "monster": "wolf", "x": 25.5, "y": 16.5 },
     { "monster": "wolf", "x": 18.5, "y": 42.5 },
-    { "monster": "alpha_wolf", "x": 50.5, "y": 50.5 }
+    { "monster": "alpha_wolf", "x": 50.5, "y": 50.5 },
+    { "monster": "wolf", "x": 46.5, "y": 52.5 },
+    { "monster": "wolf", "x": 53.5, "y": 46.5 }
   ]
 }

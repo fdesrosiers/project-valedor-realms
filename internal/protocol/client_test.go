@@ -126,3 +126,53 @@ func TestDecodeClient_Cast_ReturnsCastWithAbilityAndTarget(t *testing.T) {
 		t.Errorf("cast = %+v, want ability=fireball target=m1", cast)
 	}
 }
+
+func TestDecodeClient_NewCommands_DecodeToTheirStructs(t *testing.T) {
+	cases := []struct {
+		raw   string
+		check func(t *testing.T, msg any)
+	}{
+		{`{"type":"party_invite","data":{"target":"p2"}}`, func(t *testing.T, msg any) {
+			if m, ok := msg.(*PartyInvite); !ok || m.Target != "p2" {
+				t.Errorf("got %#v, want PartyInvite{p2}", msg)
+			}
+		}},
+		{`{"type":"party_accept"}`, func(t *testing.T, msg any) {
+			if _, ok := msg.(*PartyAccept); !ok {
+				t.Errorf("got %#v, want *PartyAccept", msg)
+			}
+		}},
+		{`{"type":"party_leave","data":{}}`, func(t *testing.T, msg any) {
+			if _, ok := msg.(*PartyLeave); !ok {
+				t.Errorf("got %#v, want *PartyLeave", msg)
+			}
+		}},
+		{`{"type":"pickup","data":{"loot":"l3"}}`, func(t *testing.T, msg any) {
+			if m, ok := msg.(*Pickup); !ok || m.Loot != "l3" {
+				t.Errorf("got %#v, want Pickup{l3}", msg)
+			}
+		}},
+		{`{"type":"use_item","data":{"index":2}}`, func(t *testing.T, msg any) {
+			if m, ok := msg.(*UseItem); !ok || m.Index != 2 {
+				t.Errorf("got %#v, want UseItem{2}", msg)
+			}
+		}},
+		{`{"type":"unequip","data":{"slot":"weapon"}}`, func(t *testing.T, msg any) {
+			if m, ok := msg.(*Unequip); !ok || m.Slot != "weapon" {
+				t.Errorf("got %#v, want Unequip{weapon}", msg)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			// Act
+			msg, err := DecodeClient([]byte(tc.raw))
+
+			// Assert
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			tc.check(t, msg)
+		})
+	}
+}

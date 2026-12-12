@@ -53,14 +53,16 @@ Godot client: open `client/` in Godot 4.7 and press **F5** (or run with CLI flag
    - `cmd/server`: thin wiring layer (flags, content loading, HTTP server, graceful shutdown).
 
 5. **Data-Driven Game Content**
-   - Monsters, zone spawns, classes, and class abilities live in `content/*.json`, not hardcoded in Go or Godot.
+   - Monsters (incl. loot tables and elite abilities), zone spawns, classes, class abilities (incl. status effects) and items live in `content/*.json`, not hardcoded in Go or Godot.
+   - Randomness (loot rolls) uses the World's own seeded PCG (`World.Seed`); never a global RNG. Default seed is fixed for tests; `cmd/server` seeds from the clock.
    - The server sends each player's class abilities in `welcome.abilities` so the client builds its action bar dynamically.
 
 6. **Event-Before-State Ordering**
    - On each tick in `(*Game).step()`, domain events (`DrainEvents()`) are broadcast **before** the `state` snapshot. This ensures clients see killing-blow `damage` events while the monster still exists locally before the next `state` removes it.
+   - `(*Game).deliver` routes events: most are broadcast, but player-private ones (`PartyInvited`, `PartyDeclined`, `PartyUpdate`, `ItemLooted`, `InventoryChanged`) go only to the concerned player. Several `InventoryChanged` for one player in one tick send a single `inventory` message.
 
 7. **Client / HUD Separation**
-   - `client/main.gd` communicates with `client/hud.gd` only through public methods (`show_join`, `set_abilities`, `update_action_bar`, `set_mana`, `set_xp`, `show_notice`, etc.) and signals (`join_requested`, `ability_triggered`). It never accesses HUD child nodes directly.
+   - `client/main.gd` communicates with `client/hud.gd` only through public methods (`show_join`, `set_abilities`, `update_action_bar`, `set_mana`, `set_xp`, `set_effects`, `set_party`, `show_invite`, `set_inventory`, `toggle_inventory`, `show_notice`, etc.) and signals (`join_requested`, `ability_triggered`, `invite_answered`, `item_used`, `item_unequipped`, `party_leave_requested`). It never accesses HUD child nodes directly.
    - Prefer building dynamic HUD widgets in `hud.gd` rather than hand-editing Godot 4.7 `.tscn` `unique_id` node trees.
    - Keep `mouse_filter = 2` (`MOUSE_FILTER_IGNORE`) on layout containers in `hud.tscn`/`hud.gd` so HUD wrappers do not block left-clicks on monsters. Keep `focus_mode = Control.FOCUS_NONE` on action-bar buttons so clicking them doesn't steal keyboard focus.
 
@@ -75,6 +77,7 @@ cmd/server/
 content/
   classes.json             Player classes (stats, per-level growth, abilities)
   monsters.json            Monster templates (HP, speed, bite stats, leash, XP, respawn)
+  items.json               Items (slot weapon/armor/trinket/consumable, stat bonuses, potion effects)
   zone1.json               Monster spawn placements (monster key, x, y)
 
 internal/content/
@@ -85,24 +88,29 @@ internal/world/
   world.go                 World, Entity, Player, Monster, Join/JoinAs/Leave, Spawn, Tick, Attack,
                            swept AABB wall collision, Snapshot, PlayerState (incl. active Cooldowns)
   class.go                 ClassStats, DefaultClass ("adventurer"), ErrUnknownClass, mana regen
-  ability.go               Ability, AbilityKind (damage/aoe/heal), Cast, cooldowns, AbilityCast, Healed
+  ability.go               Ability, AbilityKind (damage/aoe/heal/buff), Cast (ally heals), cooldowns, AbilityCast, Healed
+  effects.go               Status effects (slow/dot/shield/stun) on Entity: apply/refresh, tick, speedFactor, mitigate
+  party.go                 Parties: invite/accept/decline/leave, leader handoff, per-player PartyUpdate events
+  items.go                 Items, loot tables & ground bags, bag/equipment, UseItem/Unequip, recalcStats, seeded RNG
+  monster_abilities.go     Elite monster abilities: howl (pull idle pack) and charge (dash + hit + effect)
   monster_ai.go            3-state AI (idle/chasing/returning), biting, leashing, player death/respawn
   threat.go                Per-monster threat table (damage + heal threat, 110% switch rule, evade)
   path.go                  Grid.FindPath: deterministic 8-dir A* (octile heuristic, no corner cutting, node cap)
   monster_nav.go           Chase navigation: line-of-sight shortcut, cached path, throttled repath, unreachable -> evade
-  progression.go           XP table (levels 1-6), kill rewards for all attackers, level-up scaling
+  progression.go           XP table (levels 1-6), kill XP for attackers + nearby party members (ID order), level-ups
   events.go                DamageDealt, DrainEvents()
   grid.go                  Tile, Grid, ParseGrid (ASCII maps for tests), DefaultZone (64x64 pillars)
   vec.go                   Vec2 math (Add, Sub, Scale, Len, Dist, ClampLen)
   *_test.go                Unit tests per subsystem (world, class, ability, monster_ai, progression, events, spawn)
 
 internal/protocol/
-  client.go                C->S Envelope decoder & type registry (join, input, attack, cast)
+  client.go                C->S Envelope decoder & type registry (join, input, attack, cast, party_*, pickup, use_item, unequip)
   server.go                S->C flat JSON structs & stable error reason constants
   client_test.go           Envelope decoding tests
 
 internal/game/
-  game.go                  Single-goroutine game loop, command channel, Sender interface, encoding/broadcast
+  game.go                  Single-goroutine game loop, command channel (typed cmds + generic actionCmd closures),
+                           Sender interface, event routing (broadcast vs. per-player), encoding
   game_test.go             Loop & broadcast tests using fakeSender and messagesOf[T]
 
 internal/transport/
@@ -111,9 +119,11 @@ internal/transport/
 client/
   project.godot            Godot 4.7 project config (1280x720, main_scene = main.tscn)
   main.tscn / main.gd      WS client, CLI arg support, entity lerp, _draw() world/entities/HP/effects/floaters,
-                           left-click targeting, WASD/Arrows movement, QWERTY 1-9 hotkeys
-  hud.tscn / hud.gd        Startup class picker overlay, status label, WoW-style action bar (CD & OOM states),
-                           blue mana bar, XP bar, auto-fading notices
+                           status visuals (slow tint, shield bubble, burn ember, stun stars), elites, loot bags,
+                           click: monster > loot bag (pickup) > player; keys: 1-9, I (bag), P (invite), Y/N, Esc
+  hud.tscn / hud.gd        Startup class picker overlay, status label, active-effects line, WoW-style action bar
+                           (CD & OOM states, Bag button), mana/XP bars, notices, party frame, invite prompt,
+                           inventory panel (equipped slots + 16-slot bag with tooltips)
 ```
 
 ---
@@ -130,10 +140,12 @@ client/
 Executed at `tickRate` Hz (default `20` Hz, `dt = 0.05s`):
 1. Increment `w.tick`, advance `w.now += dt`.
 2. `w.respawnMonsters()` — revives dead monsters whose `respawnAt <= w.now` at full HP at spawn.
-3. `w.updateMonsters(dt)` — runs chasing (move toward target with wall collision, or bite if within `BiteRange` & off cooldown) and returning (evade straight back to spawn, heal to full & clear attackers on arrival).
-4. `w.regenerateMana(dt)` — regenerates each player's mana by `class.ManaRegen * dt`, capped at `MaxMana`.
-5. Move each player by `input * speed * dt`, resolving X then Y with `sweep()` (axis-separated swept AABB prevents wall tunneling and allows smooth wall sliding).
-6. Back in `Game.step()`: drain & broadcast domain events, then encode & broadcast `Snapshot`.
+3. `w.despawnLoot()` / `w.expireInvites()` — remove old ground bags and party invites.
+4. `w.updateEffects()` — expires effects and applies due DoT ticks (monsters then players, in ID order).
+5. `w.updateMonsters(dt)` — chasing (stunned: skip; elite ability if ready; else navigate/bite) and returning (evade straight back to spawn, heal to full & clear attackers on arrival).
+6. `w.regenerateMana(dt)` — regenerates each player's mana by `class.ManaRegen * dt`, capped at `MaxMana`.
+7. Move each player by `input * speed * speedFactor * dt`, resolving X then Y with `sweep()` (axis-separated swept AABB prevents wall tunneling and allows smooth wall sliding).
+8. Back in `Game.step()`: drain & route domain events, then encode & broadcast `Snapshot`.
 
 ---
 
@@ -151,9 +163,13 @@ Executed at `tickRate` Hz (default `20` Hz, `dt = 0.05s`):
 - **Class Abilities & WoW-Style Action Bar:**
   - Three ability kinds: `damage` (single-target monster in range), `aoe` (all monsters within radius around caster), and `heal` (self-heal capped at `MaxHP`; refused with `full_health` at full HP, costing no mana/cooldown).
   - Independent per-ability cooldowns reported authoritatively in `PlayerState.Cooldowns` (including `"attack"`).
-  - Warrior skills: `[2] Heroic Strike`, `[3] Whirlwind`, `[4] Battle Mend`.
-  - Mage skills: `[2] Fireball` (ranged), `[3] Frost Nova` (AoE), `[4] Arcane Mend` (self-heal).
+  - Warrior skills: `[2] Heroic Strike`, `[3] Whirlwind`, `[4] Battle Mend` (self-heal), `[5] Shield Wall` (buff).
+  - Mage skills: `[2] Fireball` (ranged + burn), `[3] Frost Nova` (AoE + slow), `[4] Arcane Mend` (heal self or selected ally).
   - Client action bar above Mana/XP bars: clickable buttons + QWERTY `1`–`9` hotkeys, hover tooltips, live cooldown timers (greyed), WoW-style blue OOM tinting, and spell visual effects (bolts, expanding AoE/heal rings, green `+HP` floaters).
+- **Status Effects (`effects.go`):** `slow` (speed × (1−magnitude)), `dot` (magnitude damage every 1s, threat/XP to the caster), `shield` (damage × (1−magnitude), min 1), `stun` (no move/attack/cast; monsters don't move/bite). Same effect ID refreshes instead of stacking; same kind takes the strongest. Cleared on death and on monster evade. Fireball burns, Frost Nova slows, Warrior **Shield Wall** (`buff` kind, key 5) halves damage.
+- **Parties & Ally Heals (`party.go`):** Up to 5 players. Invite (`P` on a selected player), accept/decline (`Y`/`N` or prompt), leave (button). Leader handoff on leave, disband at 1 member, invites expire after 60s. Kill XP goes to attackers plus party members within 30 tiles. Heals with `range > 0` can target any player in range (Arcane Mend: 6 tiles); `range 0` heals are self-only. Healing a player adds healer threat on monsters fighting that player.
+- **Loot & Inventory (`items.go`):** Monsters roll `loot` tables on death; bags lie on the ground 60s; click a bag within 1.5 tiles to pick it up. 16-slot bag + weapon/armor/trinket slots; equipping swaps with the current item; gear adds attack (basic attacks + damaging abilities), max HP and max mana (`recalcStats` is the single source of truth, also used by level-ups). Potions restore HP/mana (healing potion refused at full HP). Classes have `startingItems`.
+- **Elite Monsters (`monster_abilities.go`):** `elite` monsters are drawn bigger with a gold border. Abilities run in content order before moving/biting: `howl` pulls idle monsters within range onto the target, `charge` dashes to a target between `minRange` and `range` in line of sight, hits and applies an effect (Alpha Wolf: 1s stun). Cooldowns reset on evade/respawn.
 - **Easy Class Selection:** Startup in-game class picker overlay (optional name + 1-click Warrior/Mage, works with Godot Multiple Instances), plus optional CLI args `--class=` / `--name=` and Inspector defaults.
 
 ---
@@ -169,21 +185,33 @@ Units are **tiles** (`1 tile = 32 px` on the client).
 | `join` | `name` (string), `class` (string) | Must be first message. `class`: `"warrior"`, `"mage"`, or `""` for default `adventurer`. |
 | `input` | `dx` (float), `dy` (float) | Sent only when movement intent changes. Clamped to length `<= 1` on server. |
 | `attack` | `target` (string) | Basic melee attack against monster ID (e.g. `"m1"`). |
-| `cast` | `ability` (string), `target` (string, optional) | Casts a class ability. `target` required for `damage`, optional for `aoe`/`heal`. |
+| `cast` | `ability` (string), `target` (string, optional) | Casts a class ability. `target`: monster ID for `damage`; player ID (or empty = self) for `heal`; ignored for `aoe`/`buff`. |
+| `party_invite` | `target` (player ID) | Invite a player to your party. |
+| `party_accept` / `party_decline` / `party_leave` | — | Answer your pending invite / leave your party. |
+| `pickup` | `loot` (ground bag ID, e.g. `"l3"`) | Must be within 1.5 tiles. |
+| `use_item` | `index` (bag index) | Drink a consumable or equip gear. |
+| `unequip` | `slot` (`weapon`/`armor`/`trinket`) | Move equipped item to the bag. |
 
 ### Server → Client (Flat JSON Objects)
 
 | Type | Key Fields | Delivery |
 |---|---|---|
-| `welcome` | `id`, `tickRate`, `map: {width, height, walls}`, `abilities: [{id, name, kind, manaCost, cooldown, range, power}]` | Joining client only |
-| `state` | `tick`, `players: [{id, name, color, class, x, y, hp, maxHp, mana, maxMana, level, xp, xpNext, cooldowns?}]`, `monsters: [{id, kind, name, x, y, hp, maxHp, target?}]` | Broadcast every tick |
+| `welcome` | `id`, `tickRate`, `map: {width, height, walls}`, `abilities: [{id, name, kind, manaCost, cooldown, range, power, effect?: {kind, duration, magnitude}}]` | Joining client only |
+| `inventory` | `bag: [item]`, `equipment: {slot: item}`, `bagSize`; item = `{id, name, slot, attack?, bonusHp?, bonusMana?, heal?, restoreMana?}` | Owner only (on join and on change) |
+| `state` | `tick`, `players: [{id, name, color, class, x, y, hp, maxHp, mana, maxMana, level, xp, xpNext, cooldowns?, effects?}]`, `monsters: [{id, kind, name, x, y, hp, maxHp, target?, effects?, elite?}]`, `loot: [{id, item, name, x, y}]`; effect = `{id, kind, remaining}` | Broadcast every tick |
 | `player_joined` | `id`, `name` | Broadcast to others |
 | `player_left` | `id`, `name` | Broadcast to all |
 | `damage` | `source`, `target`, `amount`, `killed` | Broadcast to all |
 | `heal` | `source`, `target`, `amount` | Broadcast to all |
 | `ability_cast` | `source`, `ability`, `kind`, `target?`, `x`, `y`, `range?` | Broadcast to all |
 | `level_up` | `id`, `level` | Broadcast to all |
-| `action_failed` | `action` (`"attack"` / `"cast"`), `reason` (`out_of_range`, `cooldown`, `invalid_target`, `not_enough_mana`, `unknown_ability`, `full_health`, `unknown`) | Actor only |
+| `effect_applied` | `target`, `source`, `id`, `kind`, `duration` | Broadcast to all |
+| `monster_ability` | `source`, `ability`, `name`, `kind` (`howl`/`charge`), `target?`, `fromX`, `fromY`, `x`, `y`, `range?` | Broadcast to all |
+| `party_invite` | `from`, `name` | Invited player only |
+| `party_declined` | `id`, `name` | Inviter only |
+| `party` | `leader?`, `members: [ids]` (empty = no party) | Each affected player |
+| `item_looted` | `item`, `name` | Looter only |
+| `action_failed` | `action` (the C→S type), `reason` (`out_of_range`, `cooldown`, `invalid_target`, `not_enough_mana`, `unknown_ability`, `full_health`, `stunned`, `already_in_party`, `party_full`, `no_invite`, `not_in_party`, `bag_full`, `invalid_item`, `unknown`) | Actor only |
 
 ---
 
@@ -193,9 +221,12 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
 
 - **`classes.json`**: `map[classID]ClassTemplate` (must define ≥1 class)
   - Required: `baseHp > 0`; `hpPerLevel >= 0`, `baseMana >= 0`, `manaPerLevel >= 0`, `manaRegen >= 0`.
-  - Optional `abilities[]`: unique non-empty `id` per class, non-empty `name`, `kind` in `{"damage", "aoe", "heal"}`, `manaCost >= 0`, `cooldown >= 0`, `power > 0`, `range > 0` for `damage`/`aoe` (`range >= 0` for `heal`).
+  - Optional `abilities[]`: unique non-empty `id` per class, non-empty `name`, `kind` in `{"damage", "aoe", "heal", "buff"}`, `manaCost >= 0`, `cooldown >= 0`, `power > 0` (except `buff`), `range > 0` for `damage`/`aoe` (`range >= 0` for `heal`, 0 = self only). Optional `effect: {kind, duration > 0, magnitude}` (`slow`/`shield`: magnitude in (0,1]; `dot`: damage per tick >= 1; `stun`); `buff` requires one.
+  - Optional `startingItems[]`: item IDs that must exist in `items.json`.
+- **`items.json`**: `map[itemID]ItemTemplate` — `name`, `slot` in `{weapon, armor, trinket, consumable}`, optional `attack`, `bonusHp`, `bonusMana` (gear) or `heal`, `restoreMana` (consumables only; a consumable needs at least one).
 - **`monsters.json`**: `map[kind]MonsterTemplate`
   - Required: `maxHp > 0`, `speed > 0`. Fields: `name`, `maxHp`, `speed`, `biteDamage`, `biteRange`, `biteCooldown`, `leashRadius`, `xp`, `respawnDelay`.
+  - Optional: `elite` (bool), `loot: [{item, chance in (0,1]}]`, `abilities: [{id, name, kind: "howl"|"charge", cooldown >= 0, range > 0, minRange (charge, < range), power (charge), effect?}]`.
 - **`zone1.json`**: `{ "spawns": [{ "monster": "<key in monsters.json>", "x": float, "y": float }] }`
   - Every `monster` key must exist in `monsters.json`.
 
@@ -213,7 +244,7 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
 ### Playbook: Adding a New Client Action / Command
 1. **`internal/world`**: implement method + domain error(s) + domain event(s) in a focused file (`internal/world/<feature>.go`) with unit tests.
 2. **`internal/protocol`**: add `Type*` constant, C→S struct + entry in `registry` (`client.go`), and any S→C event structs or failure `Reason*` constants (`server.go`).
-3. **`internal/game`**: add `<action>Cmd`, public method on `*Game`, switch case in `handle()`, handler method, `reasonFor()` mapping, and `encodeEvent()` case (`game.go`) + tests (`game_test.go`).
+3. **`internal/game`**: add a public method on `*Game` that submits an `actionCmd` closure via `g.act(...)` (no new cmd struct needed), a `reasonFor()` mapping for new errors, and an `encodeEvent()` case (broadcast) or a `deliver()` case (per-player) for new events (`game.go`) + tests (`game_test.go`).
 4. **`internal/transport`**: add `case *protocol.<Action>:` in `ws.go`.
 5. **`client/`**: send the command from `main.gd`, handle any new S→C event(s), and expose UI hooks cleanly in `hud.gd`.
 
@@ -235,8 +266,10 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
 - **Known minor gaps:**
   - `internal/transport/ws.go`: `g.Join` failures currently close the WebSocket with `StatusTryAgainLater` / `"server unavailable"` even on `world.ErrUnknownClass`.
   - `DefaultZone()` in `internal/world/grid.go` is a hardcoded `64×64` placeholder map.
-  - No persistence/database, no PvP, no monster-on-monster collision, and no buffs/debuffs (e.g., Frost Nova currently deals AoE damage without a slow/freeze status effect).
+  - No persistence/database (inventories and parties are lost on disconnect), no PvP, no monster-on-monster collision.
+  - Loot is free-for-all (no ownership/round-robin); bags cannot be dropped or destroyed; no gold/vendors.
+  - The client's `BASIC_ATTACK` slot hardcodes attack range/cooldown/power (power does not reflect level or gear).
 - **Planned next steps:**
   1. Headless Go bot client (`cmd/bot`) playing scripted scenarios over the real WebSocket protocol for end-to-end / load testing.
   2. Replace `DefaultZone()` with a real map pipeline (e.g., LDtk JSON) shared between server and Godot client.
-  3. Status effects (slow/root/DoT), loot/inventory, and richer class progression.
+  3. Taunt ability (threat), loot ownership, vendors/gold, quests, persistence.

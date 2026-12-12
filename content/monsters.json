@@ -8,17 +8,76 @@
     "biteCooldown": 2.0,
     "leashRadius": 8.0,
     "xp": 25,
-    "respawnDelay": 10.0
+    "respawnDelay": 10.0,
+    "loot": [
+      {
+        "item": "minor_healing_potion",
+        "chance": 0.25
+      },
+      {
+        "item": "mana_potion",
+        "chance": 0.15
+      },
+      {
+        "item": "rusty_sword",
+        "chance": 0.08
+      },
+      {
+        "item": "apprentice_wand",
+        "chance": 0.06
+      },
+      {
+        "item": "wolf_hide_vest",
+        "chance": 0.08
+      }
+    ]
   },
   "alpha_wolf": {
     "name": "Alpha Wolf",
-    "maxHp": 120,
+    "maxHp": 220,
     "speed": 4.5,
     "biteDamage": 14,
     "biteRange": 1.3,
     "biteCooldown": 2.0,
     "leashRadius": 10.0,
     "xp": 80,
-    "respawnDelay": 45.0
+    "respawnDelay": 45.0,
+    "elite": true,
+    "abilities": [
+      {
+        "id": "howl",
+        "name": "Rallying Howl",
+        "kind": "howl",
+        "cooldown": 30.0,
+        "range": 10.0
+      },
+      {
+        "id": "charge",
+        "name": "Charge",
+        "kind": "charge",
+        "cooldown": 12.0,
+        "range": 8.0,
+        "minRange": 3.0,
+        "power": 12,
+        "effect": {
+          "kind": "stun",
+          "duration": 1.0
+        }
+      }
+    ],
+    "loot": [
+      {
+        "item": "alpha_fang",
+        "chance": 0.5
+      },
+      {
+        "item": "alpha_pelt_cloak",
+        "chance": 0.35
+      },
+      {
+        "item": "minor_healing_potion",
+        "chance": 1.0
+      }
+    ]
   }
 }

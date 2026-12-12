@@ -92,6 +92,20 @@ func Handler(g *game.Game) http.HandlerFunc {
 				g.Attack(id, world.EntityID(m.Target))
 			case *protocol.Cast:
 				g.Cast(id, m.Ability, world.EntityID(m.Target))
+			case *protocol.PartyInvite:
+				g.PartyInvite(id, world.EntityID(m.Target))
+			case *protocol.PartyAccept:
+				g.PartyAccept(id)
+			case *protocol.PartyDecline:
+				g.PartyDecline(id)
+			case *protocol.PartyLeave:
+				g.PartyLeave(id)
+			case *protocol.Pickup:
+				g.Pickup(id, world.EntityID(m.Loot))
+			case *protocol.UseItem:
+				g.UseItem(id, m.Index)
+			case *protocol.Unequip:
+				g.Unequip(id, m.Slot)
 			default:
 				log.Printf("%s: unexpected message %T", id, m)
 			}

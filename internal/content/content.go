@@ -12,37 +12,78 @@ import (
 
 // MonsterTemplate describes one kind of monster, as written in monsters.json.
 type MonsterTemplate struct {
-	Name         string  `json:"name"`
-	MaxHP        int     `json:"maxHp"`
-	Speed        float64 `json:"speed"`
-	BiteDamage   int     `json:"biteDamage"`
-	BiteRange    float64 `json:"biteRange"`
-	BiteCooldown float64 `json:"biteCooldown"`
-	LeashRadius  float64 `json:"leashRadius"`
-	XP           int     `json:"xp"`
-	RespawnDelay float64 `json:"respawnDelay"`
+	Name         string                   `json:"name"`
+	MaxHP        int                      `json:"maxHp"`
+	Speed        float64                  `json:"speed"`
+	BiteDamage   int                      `json:"biteDamage"`
+	BiteRange    float64                  `json:"biteRange"`
+	BiteCooldown float64                  `json:"biteCooldown"`
+	LeashRadius  float64                  `json:"leashRadius"`
+	XP           int                      `json:"xp"`
+	RespawnDelay float64                  `json:"respawnDelay"`
+	Elite        bool                     `json:"elite,omitempty"`
+	Loot         []LootTemplate           `json:"loot,omitempty"`
+	Abilities    []MonsterAbilityTemplate `json:"abilities,omitempty"`
+}
+
+// LootTemplate is one line of a monster's loot table.
+type LootTemplate struct {
+	Item   string  `json:"item"`   // key in items.json
+	Chance float64 `json:"chance"` // 0 < chance <= 1
+}
+
+// MonsterAbilityTemplate describes one monster skill ("howl", "charge").
+type MonsterAbilityTemplate struct {
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Kind     string          `json:"kind"`
+	Cooldown float64         `json:"cooldown"`
+	Range    float64         `json:"range"`
+	MinRange float64         `json:"minRange,omitempty"`
+	Power    int             `json:"power,omitempty"`
+	Effect   *EffectTemplate `json:"effect,omitempty"`
+}
+
+// EffectTemplate is a status effect attached to an ability.
+type EffectTemplate struct {
+	Kind      string  `json:"kind"` // "slow", "dot", "shield", "stun"
+	Duration  float64 `json:"duration"`
+	Magnitude float64 `json:"magnitude,omitempty"`
+}
+
+// ItemTemplate describes one item, as written in items.json.
+type ItemTemplate struct {
+	Name        string `json:"name"`
+	Slot        string `json:"slot"` // "weapon", "armor", "trinket", "consumable"
+	Attack      int    `json:"attack,omitempty"`
+	BonusHP     int    `json:"bonusHp,omitempty"`
+	BonusMana   int    `json:"bonusMana,omitempty"`
+	Heal        int    `json:"heal,omitempty"`
+	RestoreMana int    `json:"restoreMana,omitempty"`
 }
 
 // AbilityTemplate describes one class ability, as written in classes.json.
 type AbilityTemplate struct {
-	ID       string  `json:"id"`
-	Name     string  `json:"name"`
-	Kind     string  `json:"kind"` // "damage", "aoe", "heal"
-	ManaCost int     `json:"manaCost"`
-	Cooldown float64 `json:"cooldown"`
-	Range    float64 `json:"range"`
-	Power    int     `json:"power"`
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Kind     string          `json:"kind"` // "damage", "aoe", "heal", "buff"
+	ManaCost int             `json:"manaCost"`
+	Cooldown float64         `json:"cooldown"`
+	Range    float64         `json:"range"`
+	Power    int             `json:"power"`
+	Effect   *EffectTemplate `json:"effect,omitempty"`
 }
 
 // ClassTemplate describes one player class, as written in classes.json.
 type ClassTemplate struct {
-	Name         string            `json:"name"`
-	BaseHP       int               `json:"baseHp"`
-	HPPerLevel   int               `json:"hpPerLevel"`
-	BaseMana     int               `json:"baseMana"`
-	ManaPerLevel int               `json:"manaPerLevel"`
-	ManaRegen    float64           `json:"manaRegen"`
-	Abilities    []AbilityTemplate `json:"abilities"`
+	Name          string            `json:"name"`
+	BaseHP        int               `json:"baseHp"`
+	HPPerLevel    int               `json:"hpPerLevel"`
+	BaseMana      int               `json:"baseMana"`
+	ManaPerLevel  int               `json:"manaPerLevel"`
+	ManaRegen     float64           `json:"manaRegen"`
+	Abilities     []AbilityTemplate `json:"abilities"`
+	StartingItems []string          `json:"startingItems,omitempty"`
 }
 
 // Spawn is one monster placement in a zone.
@@ -61,10 +102,12 @@ type Zone struct {
 type Content struct {
 	Monsters map[string]MonsterTemplate // key = monster kind, e.g. "wolf"
 	Classes  map[string]ClassTemplate   // key = class id, e.g. "warrior"
+	Items    map[string]ItemTemplate    // key = item id, e.g. "rusty_sword"
 	Zone     Zone
 }
 
-// Load reads monsters.json, classes.json and zone1.json from fsys and validates them.
+// Load reads monsters.json, classes.json, items.json and zone1.json from fsys
+// and validates them.
 // Taking an fs.FS (not a path) lets tests use an in-memory file system.
 func Load(fsys fs.FS) (*Content, error) {
 	c := &Content{}
@@ -72,6 +115,9 @@ func Load(fsys fs.FS) (*Content, error) {
 		return nil, err
 	}
 	if err := readJSON(fsys, "classes.json", &c.Classes); err != nil {
+		return nil, err
+	}
+	if err := readJSON(fsys, "items.json", &c.Items); err != nil {
 		return nil, err
 	}
 	if err := readJSON(fsys, "zone1.json", &c.Zone); err != nil {
@@ -96,6 +142,44 @@ func (t MonsterTemplate) Stats(kind string) world.MonsterStats {
 		LeashRadius:  t.LeashRadius,
 		XP:           t.XP,
 		RespawnDelay: t.RespawnDelay,
+		Elite:        t.Elite,
+		Loot:         lootEntries(t.Loot),
+		Abilities:    monsterAbilities(t.Abilities),
+	}
+}
+
+func lootEntries(ts []LootTemplate) []world.LootEntry {
+	out := make([]world.LootEntry, len(ts))
+	for i, l := range ts {
+		out[i] = world.LootEntry{Item: l.Item, Chance: l.Chance}
+	}
+	return out
+}
+
+func monsterAbilities(ts []MonsterAbilityTemplate) []world.MonsterAbility {
+	out := make([]world.MonsterAbility, len(ts))
+	for i, a := range ts {
+		out[i] = world.MonsterAbility{
+			ID: a.ID, Name: a.Name, Kind: a.Kind, Cooldown: a.Cooldown,
+			Range: a.Range, MinRange: a.MinRange, Power: a.Power, Effect: a.Effect.spec(),
+		}
+	}
+	return out
+}
+
+// spec converts an optional effect template (nil stays nil: no effect).
+func (e *EffectTemplate) spec() *world.EffectSpec {
+	if e == nil {
+		return nil
+	}
+	return &world.EffectSpec{Kind: world.EffectKind(e.Kind), Duration: e.Duration, Magnitude: e.Magnitude}
+}
+
+// Item converts an item template into the world's item.
+func (t ItemTemplate) Item(id string) world.Item {
+	return world.Item{
+		ID: id, Name: t.Name, Slot: world.ItemSlot(t.Slot), Attack: t.Attack,
+		BonusHP: t.BonusHP, BonusMana: t.BonusMana, Heal: t.Heal, RestoreMana: t.RestoreMana,
 	}
 }
 
@@ -111,17 +195,19 @@ func (t ClassTemplate) Stats(id string) world.ClassStats {
 			Cooldown: a.Cooldown,
 			Range:    a.Range,
 			Power:    a.Power,
+			Effect:   a.Effect.spec(),
 		}
 	}
 	return world.ClassStats{
-		ID:           id,
-		Name:         t.Name,
-		BaseHP:       t.BaseHP,
-		HPPerLevel:   t.HPPerLevel,
-		BaseMana:     t.BaseMana,
-		ManaPerLevel: t.ManaPerLevel,
-		ManaRegen:    t.ManaRegen,
-		Abilities:    abilities,
+		ID:            id,
+		Name:          t.Name,
+		BaseHP:        t.BaseHP,
+		HPPerLevel:    t.HPPerLevel,
+		BaseMana:      t.BaseMana,
+		ManaPerLevel:  t.ManaPerLevel,
+		ManaRegen:     t.ManaRegen,
+		Abilities:     abilities,
+		StartingItems: t.StartingItems,
 	}
 }
 
@@ -144,6 +230,24 @@ func (c *Content) validate() error {
 		}
 		if m.Speed <= 0 {
 			return fmt.Errorf("content: monster %q: speed must be > 0", kind)
+		}
+		for i, l := range m.Loot {
+			if _, ok := c.Items[l.Item]; !ok {
+				return fmt.Errorf("content: monster %q loot #%d: unknown item %q", kind, i, l.Item)
+			}
+			if l.Chance <= 0 || l.Chance > 1 {
+				return fmt.Errorf("content: monster %q loot #%d: chance must be in (0, 1]", kind, i)
+			}
+		}
+		for i, a := range m.Abilities {
+			if err := validateMonsterAbility(a); err != nil {
+				return fmt.Errorf("content: monster %q ability #%d: %w", kind, i, err)
+			}
+		}
+	}
+	for id, it := range c.Items {
+		if err := validateItem(it); err != nil {
+			return fmt.Errorf("content: item %q: %w", id, err)
 		}
 	}
 	if len(c.Classes) == 0 {
@@ -186,6 +290,10 @@ func (c *Content) validate() error {
 				if a.Range < 0 {
 					return fmt.Errorf("content: class %q ability %q: range must be >= 0", id, a.ID)
 				}
+			case world.AbilityBuff:
+				if a.Effect == nil {
+					return fmt.Errorf("content: class %q ability %q: a buff needs an effect", id, a.ID)
+				}
 			default:
 				return fmt.Errorf("content: class %q ability %q: unknown kind %q", id, a.ID, a.Kind)
 			}
@@ -195,8 +303,18 @@ func (c *Content) validate() error {
 			if a.Cooldown < 0 {
 				return fmt.Errorf("content: class %q ability %q: cooldown must be >= 0", id, a.ID)
 			}
-			if a.Power <= 0 {
+			if a.Power <= 0 && world.AbilityKind(a.Kind) != world.AbilityBuff {
 				return fmt.Errorf("content: class %q ability %q: power must be > 0", id, a.ID)
+			}
+			if a.Effect != nil {
+				if err := validateEffect(*a.Effect); err != nil {
+					return fmt.Errorf("content: class %q ability %q: %w", id, a.ID, err)
+				}
+			}
+		}
+		for _, item := range cl.StartingItems {
+			if _, ok := c.Items[item]; !ok {
+				return fmt.Errorf("content: class %q: unknown starting item %q", id, item)
 			}
 		}
 	}
@@ -204,6 +322,72 @@ func (c *Content) validate() error {
 		if _, ok := c.Monsters[s.Monster]; !ok {
 			return fmt.Errorf("content: zone1.json spawn #%d: unknown monster %q", i, s.Monster)
 		}
+	}
+	return nil
+}
+
+func validateEffect(e EffectTemplate) error {
+	if e.Duration <= 0 {
+		return fmt.Errorf("effect duration must be > 0")
+	}
+	switch world.EffectKind(e.Kind) {
+	case world.EffectSlow, world.EffectShield:
+		if e.Magnitude <= 0 || e.Magnitude > 1 {
+			return fmt.Errorf("%s magnitude must be in (0, 1]", e.Kind)
+		}
+	case world.EffectDoT:
+		if e.Magnitude < 1 {
+			return fmt.Errorf("dot magnitude (damage per tick) must be >= 1")
+		}
+	case world.EffectStun:
+	default:
+		return fmt.Errorf("unknown effect kind %q", e.Kind)
+	}
+	return nil
+}
+
+func validateMonsterAbility(a MonsterAbilityTemplate) error {
+	if a.ID == "" || a.Name == "" {
+		return fmt.Errorf("id and name are required")
+	}
+	if a.Cooldown < 0 || a.Range <= 0 {
+		return fmt.Errorf("%q: cooldown must be >= 0 and range > 0", a.ID)
+	}
+	switch a.Kind {
+	case world.MonsterHowl:
+	case world.MonsterCharge:
+		if a.MinRange < 0 || a.MinRange >= a.Range || a.Power < 0 {
+			return fmt.Errorf("%q: charge needs 0 <= minRange < range and power >= 0", a.ID)
+		}
+	default:
+		return fmt.Errorf("%q: unknown kind %q", a.ID, a.Kind)
+	}
+	if a.Effect != nil {
+		if err := validateEffect(*a.Effect); err != nil {
+			return fmt.Errorf("%q: %w", a.ID, err)
+		}
+	}
+	return nil
+}
+
+func validateItem(it ItemTemplate) error {
+	if it.Name == "" {
+		return fmt.Errorf("name is required")
+	}
+	if it.Attack < 0 || it.BonusHP < 0 || it.BonusMana < 0 || it.Heal < 0 || it.RestoreMana < 0 {
+		return fmt.Errorf("stats must be >= 0")
+	}
+	switch world.ItemSlot(it.Slot) {
+	case world.SlotWeapon, world.SlotArmor, world.SlotTrinket:
+		if it.Heal > 0 || it.RestoreMana > 0 {
+			return fmt.Errorf("only consumables can heal or restore mana")
+		}
+	case world.SlotConsumable:
+		if it.Heal == 0 && it.RestoreMana == 0 {
+			return fmt.Errorf("a consumable must heal or restore mana")
+		}
+	default:
+		return fmt.Errorf("unknown slot %q", it.Slot)
 	}
 	return nil
 }

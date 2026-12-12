@@ -11,14 +11,15 @@ var ErrUnknownClass = errors.New("world: unknown class")
 // ClassStats describes the stats, growth and abilities of one player class.
 // It comes from data files, not from code.
 type ClassStats struct {
-	ID           string
-	Name         string
-	BaseHP       int
-	HPPerLevel   int
-	BaseMana     int
-	ManaPerLevel int
-	ManaRegen    float64
-	Abilities    []Ability
+	ID            string
+	Name          string
+	BaseHP        int
+	HPPerLevel    int
+	BaseMana      int
+	ManaPerLevel  int
+	ManaRegen     float64
+	Abilities     []Ability
+	StartingItems []string // item IDs put in the bag on join
 }
 
 // DefaultClass is used when a client joins without picking a class (and by

@@ -11,7 +11,8 @@ type AbilityKind string
 const (
 	AbilityDamage AbilityKind = "damage" // single-target damage on one monster
 	AbilityAoE    AbilityKind = "aoe"    // area damage around the caster
-	AbilityHeal   AbilityKind = "heal"   // self-heal on the caster
+	AbilityHeal   AbilityKind = "heal"   // heal the caster, or an ally in range
+	AbilityBuff   AbilityKind = "buff"   // apply the ability's effect to the caster
 )
 
 var (
@@ -27,8 +28,9 @@ type Ability struct {
 	Kind     AbilityKind
 	ManaCost int
 	Cooldown float64
-	Range    float64
+	Range    float64 // for heals: 0 = self only, > 0 = can target allies this close
 	Power    int
+	Effect   *EffectSpec // optional status effect applied to whoever is hit / healed / buffed
 }
 
 // AbilityCast is recorded when a player successfully casts a class ability.
@@ -36,8 +38,8 @@ type AbilityCast struct {
 	Caster  EntityID
 	Ability string
 	Kind    AbilityKind
-	Target  EntityID // empty for AoE or self-heal
-	Pos     Vec2     // target position for single-target, caster position for AoE/heal
+	Target  EntityID // empty for AoE
+	Pos     Vec2     // target position for single-target, caster position for AoE/buff
 	Range   float64
 }
 
@@ -74,6 +76,9 @@ func (w *World) PlayerAbilities(id EntityID) []Ability {
 
 // Cast executes one of the player's class abilities, spending mana and
 // starting its cooldown. It returns an error and changes nothing if refused.
+//
+// Every branch follows the same shape: validate everything first, THEN
+// spend mana/cooldown and change the world. A refused cast must cost nothing.
 func (w *World) Cast(casterID EntityID, abilityID string, targetID EntityID) error {
 	p, ok := w.players[casterID]
 	if !ok {
@@ -82,6 +87,9 @@ func (w *World) Cast(casterID EntityID, abilityID string, targetID EntityID) err
 	ab, ok := p.class.ability(abilityID)
 	if !ok {
 		return ErrUnknownAbility
+	}
+	if p.stunned() {
+		return ErrStunned
 	}
 	if w.now < p.abilityReadyAt[ab.ID] {
 		return ErrOnCooldown
@@ -101,56 +109,80 @@ func (w *World) Cast(casterID EntityID, abilityID string, targetID EntityID) err
 		}
 		w.spendAbility(p, ab)
 		w.events = append(w.events, AbilityCast{
-			Caster:  casterID,
-			Ability: ab.ID,
-			Kind:    ab.Kind,
-			Target:  targetID,
-			Pos:     m.Pos,
-			Range:   ab.Range,
+			Caster: casterID, Ability: ab.ID, Kind: ab.Kind,
+			Target: targetID, Pos: m.Pos, Range: ab.Range,
 		})
-		w.hitMonster(p, m, abilityPower(ab.Power, p.Level))
+		w.hitMonster(p, m, abilityPower(ab.Power, p.Level)+p.attackBonus())
+		w.applyAbilityEffect(ab, p, m)
 		return nil
 
 	case AbilityAoE:
 		w.spendAbility(p, ab)
 		w.events = append(w.events, AbilityCast{
-			Caster:  casterID,
-			Ability: ab.ID,
-			Kind:    ab.Kind,
-			Pos:     p.Pos,
-			Range:   ab.Range,
+			Caster: casterID, Ability: ab.ID, Kind: ab.Kind,
+			Pos: p.Pos, Range: ab.Range,
 		})
-		targets := w.monstersInRange(p.Pos, ab.Range)
-		dmg := abilityPower(ab.Power, p.Level)
-		for _, m := range targets {
+		dmg := abilityPower(ab.Power, p.Level) + p.attackBonus()
+		for _, m := range w.monstersInRange(p.Pos, ab.Range) {
 			w.hitMonster(p, m, dmg)
+			w.applyAbilityEffect(ab, p, m)
 		}
 		return nil
 
 	case AbilityHeal:
-		if p.HP >= p.MaxHP {
+		// No target (or ourselves) means self-heal. Otherwise the target must
+		// be a player within range; Range 0 marks a self-only heal.
+		target := p
+		if targetID != "" && targetID != casterID {
+			t, ok := w.players[targetID]
+			if !ok {
+				return ErrTargetNotFound
+			}
+			// Range 0 must be checked explicitly: two players standing on the
+			// same spot are 0 tiles apart, which would pass "dist > Range".
+			if ab.Range == 0 || p.Pos.Dist(t.Pos) > ab.Range {
+				return ErrOutOfRange
+			}
+			target = t
+		}
+		if target.HP >= target.MaxHP {
 			return ErrFullHealth // don't waste mana and cooldown on a 0 heal
 		}
 		w.spendAbility(p, ab)
-		amount := min(abilityPower(ab.Power, p.Level), p.MaxHP-p.HP)
-		p.HP += amount
+		amount := min(abilityPower(ab.Power, p.Level), target.MaxHP-target.HP)
+		target.HP += amount
 		w.events = append(w.events, AbilityCast{
-			Caster:  casterID,
-			Ability: ab.ID,
-			Kind:    ab.Kind,
-			Target:  casterID,
-			Pos:     p.Pos,
+			Caster: casterID, Ability: ab.ID, Kind: ab.Kind,
+			Target: target.ID, Pos: target.Pos,
 		})
-		w.events = append(w.events, Healed{
-			Source: casterID,
-			Target: casterID,
-			Amount: amount,
+		w.events = append(w.events, Healed{Source: casterID, Target: target.ID, Amount: amount})
+		if ab.Effect != nil {
+			w.applyEffect(&target.Entity, ab.ID, *ab.Effect, casterID)
+		}
+		w.addHealThreat(casterID, target.ID, amount)
+		return nil
+
+	case AbilityBuff:
+		w.spendAbility(p, ab)
+		w.events = append(w.events, AbilityCast{
+			Caster: casterID, Ability: ab.ID, Kind: ab.Kind,
+			Target: casterID, Pos: p.Pos,
 		})
-		w.addHealThreat(casterID, amount)
+		if ab.Effect != nil {
+			w.applyEffect(&p.Entity, ab.ID, *ab.Effect, casterID)
+		}
 		return nil
 
 	default:
 		return ErrUnknownAbility
+	}
+}
+
+// applyAbilityEffect puts an offensive ability's effect (burn, slow...) on a
+// monster that survived the hit. Dead monsters keep no effects.
+func (w *World) applyAbilityEffect(ab Ability, p *Player, m *Monster) {
+	if ab.Effect != nil && !m.dead {
+		w.applyEffect(&m.Entity, ab.ID, *ab.Effect, p.ID)
 	}
 }
 
