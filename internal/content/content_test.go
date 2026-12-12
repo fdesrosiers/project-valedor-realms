@@ -1,6 +1,7 @@
 package content
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -12,12 +13,32 @@ const validMonsters = `{
            "xp": 25, "respawnDelay": 10}
 }`
 
-func TestLoad_ValidFiles_ReturnsMonstersAndSpawns(t *testing.T) {
-	// Arrange
-	fsys := fstest.MapFS{
+const validClasses = `{
+  "warrior": {"name": "Warrior", "baseHp": 120, "hpPerLevel": 12,
+              "baseMana": 50, "manaPerLevel": 5, "manaRegen": 2.0,
+              "abilities": [{"id": "heroic_strike", "name": "Heroic Strike",
+                             "kind": "damage", "manaCost": 15, "cooldown": 4.0,
+                             "range": 1.5, "power": 25}]},
+  "mage":    {"name": "Mage", "baseHp": 80, "hpPerLevel": 8,
+              "baseMana": 150, "manaPerLevel": 15, "manaRegen": 5.0,
+              "abilities": [{"id": "fireball", "name": "Fireball",
+                             "kind": "damage", "manaCost": 25, "cooldown": 2.5,
+                             "range": 7.0, "power": 28}]}
+}`
+
+const validZone = `{"spawns": [{"monster": "wolf", "x": 36.5, "y": 32.5}]}`
+
+func validFiles() fstest.MapFS {
+	return fstest.MapFS{
 		"monsters.json": {Data: []byte(validMonsters)},
-		"zone1.json":    {Data: []byte(`{"spawns": [{"monster": "wolf", "x": 36.5, "y": 32.5}]}`)},
+		"classes.json":  {Data: []byte(validClasses)},
+		"zone1.json":    {Data: []byte(validZone)},
 	}
+}
+
+func TestLoad_ValidFiles_ReturnsMonstersClassesAndSpawns(t *testing.T) {
+	// Arrange
+	fsys := validFiles()
 
 	// Act
 	c, err := Load(fsys)
@@ -29,6 +50,12 @@ func TestLoad_ValidFiles_ReturnsMonstersAndSpawns(t *testing.T) {
 	if c.Monsters["wolf"].MaxHP != 50 {
 		t.Errorf("wolf maxHp = %d, want 50", c.Monsters["wolf"].MaxHP)
 	}
+	if c.Classes["mage"].BaseMana != 150 {
+		t.Errorf("mage baseMana = %d, want 150", c.Classes["mage"].BaseMana)
+	}
+	if len(c.Classes["mage"].Abilities) != 1 || c.Classes["mage"].Abilities[0].ID != "fireball" {
+		t.Errorf("mage abilities = %+v, want [fireball]", c.Classes["mage"].Abilities)
+	}
 	if len(c.Zone.Spawns) != 1 || c.Zone.Spawns[0].X != 36.5 {
 		t.Errorf("spawns = %+v", c.Zone.Spawns)
 	}
@@ -36,9 +63,9 @@ func TestLoad_ValidFiles_ReturnsMonstersAndSpawns(t *testing.T) {
 
 func TestLoad_SpawnOfUnknownMonster_ReturnsError(t *testing.T) {
 	// Arrange
-	fsys := fstest.MapFS{
-		"monsters.json": {Data: []byte(validMonsters)},
-		"zone1.json":    {Data: []byte(`{"spawns": [{"monster": "dragon", "x": 1.5, "y": 1.5}]}`)},
+	fsys := validFiles()
+	fsys["zone1.json"] = &fstest.MapFile{
+		Data: []byte(`{"spawns": [{"monster": "dragon", "x": 1.5, "y": 1.5}]}`),
 	}
 
 	// Act
@@ -52,9 +79,9 @@ func TestLoad_SpawnOfUnknownMonster_ReturnsError(t *testing.T) {
 
 func TestLoad_MonsterWithoutHP_ReturnsError(t *testing.T) {
 	// Arrange
-	fsys := fstest.MapFS{
-		"monsters.json": {Data: []byte(`{"ghost": {"name": "Ghost", "speed": 3}}`)},
-		"zone1.json":    {Data: []byte(`{"spawns": []}`)},
+	fsys := validFiles()
+	fsys["monsters.json"] = &fstest.MapFile{
+		Data: []byte(`{"ghost": {"name": "Ghost", "speed": 3}}`),
 	}
 
 	// Act
@@ -66,11 +93,114 @@ func TestLoad_MonsterWithoutHP_ReturnsError(t *testing.T) {
 	}
 }
 
+func TestLoad_ClassWithoutHP_ReturnsError(t *testing.T) {
+	// Arrange
+	fsys := validFiles()
+	fsys["classes.json"] = &fstest.MapFile{
+		Data: []byte(`{"rogue": {"name": "Rogue", "baseMana": 40}}`),
+	}
+
+	// Act
+	_, err := Load(fsys)
+
+	// Assert
+	if err == nil || !strings.Contains(err.Error(), "rogue") {
+		t.Errorf("err = %v, want an error mentioning rogue", err)
+	}
+}
+
+func TestLoad_ClassWithNegativeStats_ReturnsError(t *testing.T) {
+	cases := []struct {
+		name string
+		json string
+		want string
+	}{
+		{
+			name: "negative hpPerLevel",
+			json: `{"rogue": {"name": "Rogue", "baseHp": 90, "hpPerLevel": -1}}`,
+			want: "hpPerLevel",
+		},
+		{
+			name: "negative baseMana",
+			json: `{"rogue": {"name": "Rogue", "baseHp": 90, "baseMana": -10}}`,
+			want: "baseMana",
+		},
+		{
+			name: "negative manaPerLevel",
+			json: `{"rogue": {"name": "Rogue", "baseHp": 90, "manaPerLevel": -2}}`,
+			want: "manaPerLevel",
+		},
+		{
+			name: "negative manaRegen",
+			json: `{"rogue": {"name": "Rogue", "baseHp": 90, "manaRegen": -0.5}}`,
+			want: "manaRegen",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			fsys := validFiles()
+			fsys["classes.json"] = &fstest.MapFile{Data: []byte(tc.json)}
+
+			// Act
+			_, err := Load(fsys)
+
+			// Assert
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want an error mentioning %s", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoad_InvalidAbility_ReturnsError(t *testing.T) {
+	cases := []struct {
+		name string
+		json string
+		want string
+	}{
+		{
+			name: "unknown kind",
+			json: `{"mage": {"name": "Mage", "baseHp": 80, "abilities": [{"id": "blink", "name": "Blink", "kind": "teleport", "power": 10}]}}`,
+			want: "unknown kind",
+		},
+		{
+			name: "damage without range",
+			json: `{"mage": {"name": "Mage", "baseHp": 80, "abilities": [{"id": "fireball", "name": "Fireball", "kind": "damage", "range": 0, "power": 10}]}}`,
+			want: "range",
+		},
+		{
+			name: "duplicate ability id",
+			json: `{"mage": {"name": "Mage", "baseHp": 80, "abilities": [
+				{"id": "fireball", "name": "Fireball", "kind": "damage", "range": 5, "power": 10},
+				{"id": "fireball", "name": "Fireball 2", "kind": "damage", "range": 5, "power": 20}
+			]}}`,
+			want: "duplicate",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			fsys := validFiles()
+			fsys["classes.json"] = &fstest.MapFile{Data: []byte(tc.json)}
+
+			// Act
+			_, err := Load(fsys)
+
+			// Assert
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want an error mentioning %s", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoad_MissingFile_ReturnsError(t *testing.T) {
 	// Arrange
-	fsys := fstest.MapFS{
-		"monsters.json": {Data: []byte(validMonsters)},
-	}
+	fsys := validFiles()
+	delete(fsys, "zone1.json")
 
 	// Act
 	_, err := Load(fsys)
@@ -91,5 +221,21 @@ func TestStats_CopiesTemplateAndKind(t *testing.T) {
 	// Assert
 	if stats.Kind != "wolf" || stats.Name != "Wolf" || stats.MaxHP != 50 || stats.BiteDamage != 8 || stats.XP != 25 {
 		t.Errorf("stats = %+v", stats)
+	}
+}
+
+func TestLoad_RealContentDir_IsValid(t *testing.T) {
+	// Act
+	c, err := Load(os.DirFS("../../content"))
+
+	// Assert
+	if err != nil {
+		t.Fatalf("real content directory failed to load: %v", err)
+	}
+	for _, classID := range []string{"warrior", "mage"} {
+		cl, ok := c.Classes[classID]
+		if !ok || len(cl.Abilities) == 0 {
+			t.Errorf("class %q = %+v, want defined with abilities", classID, cl)
+		}
 	}
 }

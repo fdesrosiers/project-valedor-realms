@@ -146,7 +146,7 @@ func TestJoin_WhileLoopRunning_ReturnsPlayerID(t *testing.T) {
 	go g.Run(ctx)
 
 	// Act
-	id, err := g.Join("Papa", &fakeSender{})
+	id, err := g.Join("Papa", "", &fakeSender{})
 
 	// Assert
 	if err != nil {
@@ -170,7 +170,7 @@ func TestJoin_AfterLoopStopped_ReturnsErrGameStopped(t *testing.T) {
 	}
 
 	// Act
-	id, err := g.Join("Papa", &fakeSender{})
+	id, err := g.Join("Papa", "", &fakeSender{})
 
 	// Assert
 	if !errors.Is(err, ErrGameStopped) {
@@ -387,5 +387,128 @@ func TestKill_BroadcastsLevelUp(t *testing.T) {
 	got := messagesOf[protocol.LevelUp](t, fiston, protocol.TypeLevelUp)
 	if len(got) != 1 || got[0].ID != string(papaID) || got[0].Level != 2 {
 		t.Errorf("fiston got %+v, want one level_up for papa at level 2", got)
+	}
+}
+
+func TestJoin_WithClass_StateIncludesClassAndMana(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	g.world.AddClass(world.ClassStats{
+		ID: "mage", Name: "Mage", BaseHP: 80, HPPerLevel: 8,
+		BaseMana: 150, ManaPerLevel: 15, ManaRegen: 5.0,
+	})
+	client := &fakeSender{}
+	reply := make(chan joinResult, 1)
+	g.handle(joinCmd{name: "Papa", class: "mage", sender: client, reply: reply})
+	<-reply
+
+	// Act
+	g.step()
+
+	// Assert
+	var msg protocol.State
+	client.last(t, &msg)
+	if len(msg.Players) != 1 {
+		t.Fatalf("got %d players, want 1", len(msg.Players))
+	}
+	p := msg.Players[0]
+	if p.Class != "mage" || p.MaxHP != 80 || p.MaxMana != 150 {
+		t.Errorf("player = %+v, want class mage, maxHp 80, maxMana 150", p)
+	}
+}
+
+func TestJoin_UnknownClass_ReturnsError(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	reply := make(chan joinResult, 1)
+
+	// Act
+	g.handle(joinCmd{name: "Papa", class: "necromancer", sender: &fakeSender{}, reply: reply})
+	res := <-reply
+
+	// Assert
+	if !errors.Is(res.err, world.ErrUnknownClass) {
+		t.Errorf("err = %v, want ErrUnknownClass", res.err)
+	}
+}
+
+func TestJoin_WithClassAbilities_WelcomeIncludesAbilities(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	g.world.AddClass(world.ClassStats{
+		ID: "mage", Name: "Mage", BaseHP: 80, HPPerLevel: 8,
+		BaseMana: 150, ManaPerLevel: 15, ManaRegen: 5.0,
+		Abilities: []world.Ability{
+			{ID: "fireball", Name: "Fireball", Kind: world.AbilityDamage, ManaCost: 25, Cooldown: 2.5, Range: 7.0, Power: 28},
+		},
+	})
+	client := &fakeSender{}
+	reply := make(chan joinResult, 1)
+
+	// Act
+	g.handle(joinCmd{name: "Papa", class: "mage", sender: client, reply: reply})
+	<-reply
+
+	// Assert
+	var welcome protocol.Welcome
+	client.last(t, &welcome)
+	if len(welcome.Abilities) != 1 || welcome.Abilities[0].ID != "fireball" {
+		t.Errorf("welcome abilities = %+v, want [fireball]", welcome.Abilities)
+	}
+}
+
+func TestCast_Fireball_BroadcastsAbilityCastAndDamage(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	g.world.AddClass(world.ClassStats{
+		ID: "mage", Name: "Mage", BaseHP: 80, BaseMana: 150, ManaRegen: 5.0,
+		Abilities: []world.Ability{
+			{ID: "fireball", Name: "Fireball", Kind: world.AbilityDamage, ManaCost: 25, Cooldown: 2.5, Range: 7.0, Power: 28},
+		},
+	})
+	client := &fakeSender{}
+	reply := make(chan joinResult, 1)
+	g.handle(joinCmd{name: "Papa", class: "mage", sender: client, reply: reply})
+	papa := (<-reply).id
+	wolf := g.world.SpawnMonster("wolf", "Wolf", world.Vec2{X: 5.5, Y: 1.5}, 50)
+
+	// Act
+	g.handle(castCmd{id: papa, ability: "fireball", target: wolf})
+	g.step()
+
+	// Assert
+	casts := messagesOf[protocol.AbilityCast](t, client, protocol.TypeAbilityCast)
+	if len(casts) != 1 || casts[0].Ability != "fireball" {
+		t.Fatalf("got ability_cast = %+v, want one fireball", casts)
+	}
+	damages := messagesOf[protocol.Damage](t, client, protocol.TypeDamage)
+	if len(damages) != 1 || damages[0].Amount != 28 {
+		t.Fatalf("got damage = %+v, want one 28-dmg hit", damages)
+	}
+}
+
+func TestCast_NotEnoughMana_SendsActionFailedOnlyToCaster(t *testing.T) {
+	// Arrange
+	g := newTestGame(t)
+	g.world.AddClass(world.ClassStats{
+		ID: "mage", Name: "Mage", BaseHP: 80, BaseMana: 10, ManaRegen: 0,
+		Abilities: []world.Ability{
+			{ID: "fireball", Name: "Fireball", Kind: world.AbilityDamage, ManaCost: 25, Cooldown: 2.5, Range: 7.0, Power: 28},
+		},
+	})
+	papaClient := &fakeSender{}
+	reply := make(chan joinResult, 1)
+	g.handle(joinCmd{name: "Papa", class: "mage", sender: papaClient, reply: reply})
+	papa := (<-reply).id
+	wolf := g.world.SpawnMonster("wolf", "Wolf", world.Vec2{X: 3.5, Y: 1.5}, 50)
+
+	// Act
+	g.handle(castCmd{id: papa, ability: "fireball", target: wolf})
+
+	// Assert
+	var failed protocol.ActionFailed
+	papaClient.last(t, &failed)
+	if failed.Action != protocol.TypeCast || failed.Reason != protocol.ReasonNotEnoughMana {
+		t.Errorf("got %+v, want cast / not_enough_mana", failed)
 	}
 }

@@ -106,3 +106,23 @@ func TestDecodeClient_Attack_ReturnsAttackWithTarget(t *testing.T) {
 		t.Errorf("target = %q, want m1", attack.Target)
 	}
 }
+
+func TestDecodeClient_Cast_ReturnsCastWithAbilityAndTarget(t *testing.T) {
+	// Arrange
+	raw := []byte(`{"type":"cast","data":{"ability":"fireball","target":"m1"}}`)
+
+	// Act
+	msg, err := DecodeClient(raw)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	cast, ok := msg.(*Cast)
+	if !ok {
+		t.Fatalf("msg is %T, want *Cast", msg)
+	}
+	if cast.Ability != "fireball" || cast.Target != "m1" {
+		t.Errorf("cast = %+v, want ability=fireball target=m1", cast)
+	}
+}

@@ -25,10 +25,6 @@ func attackDamage(level int) int {
 	return AttackDamage + (level-1)*DamagePerLevel
 }
 
-func maxHPFor(level int) int {
-	return PlayerMaxHP + (level-1)*HPPerLevel
-}
-
 // xpForNextLevel returns the total XP needed for the level after this one,
 // or 0 at max level.
 func xpForNextLevel(level int) int {
@@ -52,8 +48,10 @@ func (w *World) gainXP(p *Player, amount int) {
 	p.XP += amount
 	for p.Level < MaxLevel && p.XP >= xpForNextLevel(p.Level) {
 		p.Level++
-		p.MaxHP = maxHPFor(p.Level)
+		p.MaxHP = p.class.maxHP(p.Level)
 		p.HP = p.MaxHP // a level up heals you, like in WoW
+		p.MaxMana = p.class.maxMana(p.Level)
+		p.Mana = float64(p.MaxMana)
 		w.events = append(w.events, LeveledUp{Player: p.ID, Level: p.Level})
 	}
 }

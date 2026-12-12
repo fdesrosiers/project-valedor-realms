@@ -34,6 +34,7 @@ type joinResult struct {
 
 type joinCmd struct {
 	name   string
+	class  string
 	sender Sender
 	reply  chan joinResult
 }
@@ -47,6 +48,12 @@ type inputCmd struct {
 
 type attackCmd struct {
 	id, target world.EntityID
+}
+
+type castCmd struct {
+	id      world.EntityID
+	ability string
+	target  world.EntityID
 }
 
 type Game struct {
@@ -88,9 +95,9 @@ func (g *Game) Run(ctx context.Context) {
 
 // Join registers a client and returns its player ID.
 // It returns ErrGameStopped if the game loop is not running.
-func (g *Game) Join(name string, s Sender) (world.EntityID, error) {
+func (g *Game) Join(name, class string, s Sender) (world.EntityID, error) {
 	reply := make(chan joinResult, 1)
-	if !g.submit(joinCmd{name: name, sender: s, reply: reply}) {
+	if !g.submit(joinCmd{name: name, class: class, sender: s, reply: reply}) {
 		return "", ErrGameStopped
 	}
 	select {
@@ -105,6 +112,10 @@ func (g *Game) Leave(id world.EntityID)                 { g.submit(leaveCmd{id: 
 func (g *Game) Input(id world.EntityID, dx, dy float64) { g.submit(inputCmd{id: id, dx: dx, dy: dy}) }
 
 func (g *Game) Attack(id, target world.EntityID) { g.submit(attackCmd{id: id, target: target}) }
+
+func (g *Game) Cast(id world.EntityID, ability string, target world.EntityID) {
+	g.submit(castCmd{id: id, ability: ability, target: target})
+}
 
 func (g *Game) submit(c command) bool {
 	select {
@@ -125,6 +136,8 @@ func (g *Game) handle(c command) {
 		g.world.SetInput(c.id, world.Vec2{X: c.dx, Y: c.dy})
 	case attackCmd:
 		g.handleAttack(c)
+	case castCmd:
+		g.handleCast(c)
 	}
 }
 
@@ -148,7 +161,20 @@ func (g *Game) welcome(id world.EntityID) []byte {
 	for i, t := range walls {
 		info.Walls[i] = [2]int{t.X, t.Y}
 	}
-	return mustJSON(protocol.Welcome{Type: protocol.TypeWelcome, ID: string(id), TickRate: g.tickRate, Map: info})
+	rawAbilities := g.world.PlayerAbilities(id)
+	var abilities []protocol.AbilityInfo
+	if len(rawAbilities) > 0 {
+		abilities = make([]protocol.AbilityInfo, len(rawAbilities))
+		for i, a := range rawAbilities {
+			abilities[i] = protocol.AbilityInfo{
+				ID: a.ID, Name: a.Name, Kind: string(a.Kind),
+				ManaCost: a.ManaCost, Cooldown: a.Cooldown, Range: a.Range, Power: a.Power,
+			}
+		}
+	}
+	return mustJSON(protocol.Welcome{
+		Type: protocol.TypeWelcome, ID: string(id), TickRate: g.tickRate, Map: info, Abilities: abilities,
+	})
 }
 
 func encodeState(s world.Snapshot) []byte {
@@ -160,9 +186,11 @@ func encodeState(s world.Snapshot) []byte {
 	}
 	for i, p := range s.Players {
 		msg.Players[i] = protocol.PlayerState{
-			ID: string(p.ID), Name: p.Name, Color: p.Color,
+			ID: string(p.ID), Name: p.Name, Color: p.Color, Class: p.Class,
 			X: p.Pos.X, Y: p.Pos.Y, HP: p.HP, MaxHP: p.MaxHP,
+			Mana: p.Mana, MaxMana: p.MaxMana,
 			Level: p.Level, XP: p.XP, XPNext: p.XPNext,
+			Cooldowns: p.Cooldowns,
 		}
 	}
 	for i, m := range s.Monsters {
@@ -198,7 +226,7 @@ func (g *Game) handleJoin(c joinCmd) {
 	if name == "" {
 		name = fmt.Sprintf("Hero %d", g.nextID)
 	}
-	if _, err := g.world.Join(id, name); err != nil {
+	if _, err := g.world.JoinAs(id, name, c.class); err != nil {
 		c.reply <- joinResult{err: fmt.Errorf("join %q: %w", name, err)}
 		return
 	}
@@ -248,6 +276,20 @@ func (g *Game) handleAttack(c attackCmd) {
 	}
 }
 
+func (g *Game) handleCast(c castCmd) {
+	err := g.world.Cast(c.id, c.ability, c.target)
+	if err == nil {
+		return // success: events are broadcast at the next step
+	}
+	if s, ok := g.clients[c.id]; ok {
+		s.Send(mustJSON(protocol.ActionFailed{
+			Type:   protocol.TypeActionFailed,
+			Action: protocol.TypeCast,
+			Reason: reasonFor(err),
+		}))
+	}
+}
+
 // reasonFor turns a domain error into a stable code for the client.
 func reasonFor(err error) string {
 	switch {
@@ -257,6 +299,10 @@ func reasonFor(err error) string {
 		return protocol.ReasonCooldown
 	case errors.Is(err, world.ErrTargetNotFound):
 		return protocol.ReasonInvalidTarget
+	case errors.Is(err, world.ErrNotEnoughMana):
+		return protocol.ReasonNotEnoughMana
+	case errors.Is(err, world.ErrUnknownAbility):
+		return protocol.ReasonUnknownAbility
 	default:
 		return protocol.ReasonUnknown
 	}
@@ -273,6 +319,24 @@ func encodeEvent(e any) ([]byte, bool) {
 			Target: string(e.Target),
 			Amount: e.Amount,
 			Killed: e.Killed,
+		}), true
+	case world.Healed:
+		return mustJSON(protocol.Heal{
+			Type:   protocol.TypeHeal,
+			Source: string(e.Source),
+			Target: string(e.Target),
+			Amount: e.Amount,
+		}), true
+	case world.AbilityCast:
+		return mustJSON(protocol.AbilityCast{
+			Type:    protocol.TypeAbilityCast,
+			Source:  string(e.Caster),
+			Ability: e.Ability,
+			Kind:    string(e.Kind),
+			Target:  string(e.Target),
+			X:       e.Pos.X,
+			Y:       e.Pos.Y,
+			Range:   e.Range,
 		}), true
 	case world.LeveledUp:
 		return mustJSON(protocol.LevelUp{

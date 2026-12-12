@@ -1,0 +1,76 @@
+{
+  "warrior": {
+    "name": "Warrior",
+    "baseHp": 120,
+    "hpPerLevel": 12,
+    "baseMana": 50,
+    "manaPerLevel": 5,
+    "manaRegen": 2.0,
+    "abilities": [
+      {
+        "id": "heroic_strike",
+        "name": "Heroic Strike",
+        "kind": "damage",
+        "manaCost": 15,
+        "cooldown": 4.0,
+        "range": 1.5,
+        "power": 25
+      },
+      {
+        "id": "whirlwind",
+        "name": "Whirlwind",
+        "kind": "aoe",
+        "manaCost": 25,
+        "cooldown": 8.0,
+        "range": 2.5,
+        "power": 20
+      },
+      {
+        "id": "battle_mend",
+        "name": "Battle Mend",
+        "kind": "heal",
+        "manaCost": 20,
+        "cooldown": 10.0,
+        "range": 0,
+        "power": 35
+      }
+    ]
+  },
+  "mage": {
+    "name": "Mage",
+    "baseHp": 80,
+    "hpPerLevel": 8,
+    "baseMana": 150,
+    "manaPerLevel": 15,
+    "manaRegen": 5.0,
+    "abilities": [
+      {
+        "id": "fireball",
+        "name": "Fireball",
+        "kind": "damage",
+        "manaCost": 25,
+        "cooldown": 2.5,
+        "range": 7.0,
+        "power": 28
+      },
+      {
+        "id": "frost_nova",
+        "name": "Frost Nova",
+        "kind": "aoe",
+        "manaCost": 35,
+        "cooldown": 8.0,
+        "range": 3.5,
+        "power": 22
+      },
+      {
+        "id": "arcane_mend",
+        "name": "Arcane Mend",
+        "kind": "heal",
+        "manaCost": 30,
+        "cooldown": 10.0,
+        "range": 0,
+        "power": 40
+      }
+    ]
+  }
+}

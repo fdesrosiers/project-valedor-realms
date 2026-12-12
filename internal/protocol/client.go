@@ -30,9 +30,16 @@ type Attack struct {
 	Target string `json:"target"`
 }
 
+// Cast asks to use a class ability (optionally targeting a monster ID).
+type Cast struct {
+	Ability string `json:"ability"`
+	Target  string `json:"target,omitempty"`
+}
+
 // Join is the first message a client sends, exactly once.
 type Join struct {
-	Name string `json:"name"`
+	Name  string `json:"name"`
+	Class string `json:"class"` // "warrior", "mage"; empty = default class
 }
 
 // Input is the movement intent, sent when the direction changes.
@@ -46,6 +53,7 @@ var registry = map[string]func() any{
 	TypeJoin:   func() any { return &Join{} },
 	TypeInput:  func() any { return &Input{} },
 	TypeAttack: func() any { return &Attack{} },
+	TypeCast:   func() any { return &Cast{} },
 }
 
 // DecodeClient parses a raw client message and returns a pointer to the

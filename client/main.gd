@@ -9,8 +9,10 @@ const MONSTER_COLOR := Color("#8b1a1a")
 const FLOAT_DURATION := 1.0        # seconds a damage number stays visible
 @export var server_url := "ws://localhost:8080/ws"
 @export var player_name := ""   # empty = server picks "Hero N"
+@export_enum("warrior", "mage") var player_class: String = "warrior"
 
 var ws := WebSocketPeer.new()
+var connecting := false
 var joined := false
 var my_id := ""
 var map_size := Vector2i.ZERO
@@ -26,22 +28,70 @@ const REASONS := {
 	"out_of_range": "Out of range",
 	"cooldown": "Not ready yet",
 	"invalid_target": "Invalid target",
+	"not_enough_mana": "Not enough mana",
+	"unknown_ability": "Unknown ability",
 }
 
+const BASIC_ATTACK := {
+	"id": "attack",
+	"name": "Attack",
+	"kind": "damage",
+	"manaCost": 0,
+	"cooldown": 1.5,
+	"range": 1.5,
+	"power": 10,
+}
+
+const ABILITY_COLORS := {
+	"fireball": Color("#ff6b2b"),
+	"frost_nova": Color("#60a5fa"),
+	"arcane_mend": Color("#4ade80"),
+	"heroic_strike": Color("#facc15"),
+	"whirlwind": Color("#e5e7eb"),
+	"battle_mend": Color("#4ade80"),
+}
+
+var abilities: Array = []          # action bar slots: [BASIC_ATTACK, ...class abilities]
 var floaters: Array = []           # [{text, pos, age, color}]
+var effects: Array = []            # [{kind, from, to, radius, age, duration, color}]
 
 func _ready() -> void:
+	hud.join_requested.connect(_on_join_requested)
+	hud.ability_triggered.connect(_trigger_slot)
+	var auto_join := false
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--class="):
+			player_class = arg.trim_prefix("--class=")
+			auto_join = true
+		elif arg.begins_with("--name="):
+			player_name = arg.trim_prefix("--name=")
+	if auto_join:
+		_on_join_requested(player_name, player_class)
+	else:
+		hud.show_join(player_name, player_class)
+
+
+func _on_join_requested(chosen_name: String, chosen_class: String) -> void:
+	player_name = chosen_name
+	player_class = chosen_class
+	hud.hide_join()
 	var err := ws.connect_to_url(server_url)
 	if err != OK:
 		push_error("Could not connect to %s (error %d)" % [server_url, err])
+		hud.show_notice("Could not connect to %s" % server_url, Color.RED)
+		hud.show_join(player_name, player_class)
+		return
+	connecting = true
 
 
 func _process(delta: float) -> void:
+	if not connecting:
+		return
 	ws.poll()
 	match ws.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
 			if not joined:
-				_send("join", {"name": player_name})
+				_send("join", {"name": player_name, "class": player_class})
 				joined = true
 			while ws.get_available_packet_count() > 0:
 				_handle(ws.get_packet().get_string_from_utf8())
@@ -64,9 +114,15 @@ func _process(delta: float) -> void:
 	for f in floaters:
 		f.age += delta
 	floaters = floaters.filter(func(f): return f.age < FLOAT_DURATION)
+	for fx in effects:
+		fx.age += delta
+	effects = effects.filter(func(fx): return fx.age < fx.duration)
 	if players.has(my_id):
 		var me = players[my_id]
+		hud.set_player_info(me.name, me.player_class, me.level)
+		hud.update_action_bar(me.mana, me.cooldowns)
 		hud.set_xp(me.xp, me.xp_next)
+		hud.set_mana(me.mana, me.max_mana)
 	queue_redraw()
 
 
@@ -91,6 +147,10 @@ func _handle(text: String) -> void:
 			my_id = msg.id
 			map_size = Vector2i(int(msg.map.width), int(msg.map.height))
 			walls = msg.map.walls
+			abilities = [BASIC_ATTACK]
+			for ab in msg.get("abilities", []):
+				abilities.append(ab)
+			hud.set_abilities(abilities)
 			print("Joined as ", my_id)
 		"player_joined":
 			hud.show_notice("%s has joined" % msg.name)
@@ -110,6 +170,30 @@ func _handle(text: String) -> void:
 				})
 			if msg.killed and msg.target == my_id:
 				hud.show_notice("You died!", Color.RED)
+		"heal":
+			var healed = players.get(msg.target)
+			if healed != null and int(msg.amount) > 0:
+				floaters.append({
+					"text": "+%d" % int(msg.amount),
+					"pos": healed.pos,
+					"age": 0.0,
+					"color": Color("#4ade80"),
+				})
+		"ability_cast":
+			var target_pos := Vector2(float(msg.x), float(msg.y))
+			var caster_pos := target_pos
+			if players.has(msg.source):
+				caster_pos = players[msg.source].pos
+			var color: Color = ABILITY_COLORS.get(msg.ability, Color.CYAN)
+			effects.append({
+				"kind": str(msg.kind),
+				"from": caster_pos,
+				"to": target_pos,
+				"radius": float(msg.get("range", 1.2)),
+				"age": 0.0,
+				"duration": 0.30 if msg.kind == "damage" else 0.38,
+				"color": color,
+			})
 		"action_failed":
 			hud.show_notice(REASONS.get(msg.reason, "Can't do that"), Color.RED)
 		"level_up":
@@ -130,6 +214,8 @@ func _draw() -> void:
 			_draw_outline(monsters[id], Color.YELLOW)
 	for id in players:
 		_draw_entity(players[id], id == my_id)
+	for fx in effects:
+		_draw_effect(fx)
 	for f in floaters:
 		var t: float = f.age / FLOAT_DURATION
 		var pos: Vector2 = f.pos * TILE + Vector2(-6, -24 - t * 30)
@@ -149,9 +235,13 @@ func _sync(store: Dictionary, list: Array, default_color: Color = Color.WHITE) -
 		e.target = target
 		e.hp = int(s.hp)
 		e.max_hp = int(s.maxHp)
+		e.player_class = str(s.get("class", ""))
+		e.mana = int(s.get("mana", 0))
+		e.max_mana = int(s.get("maxMana", 0))
 		e.level = int(s.get("level", 0))
 		e.xp = int(s.get("xp", 0))
 		e.xp_next = int(s.get("xpNext", 0))
+		e.cooldowns = s.get("cooldowns", {})
 		e.color = Color(s.color) if s.has("color") else default_color
 	for id in store.keys():
 		if not seen.has(id):
@@ -179,13 +269,48 @@ func _draw_health_bar(top_left: Vector2, width: float, hp: int, max_hp: int) -> 
 	draw_rect(Rect2(bar_pos, Vector2(width * ratio, 4)), Color("#3cb44b")) # green: remaining health
 	
 func _unhandled_input(event: InputEvent) -> void:
+	if not joined:
+		return
 	# Left click: select the monster under the mouse (or nothing)
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		target_id = _monster_at(get_global_mouse_position() / TILE)
-	# Key 1: attack the current target
-	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_1:
-		if target_id != "":
-			_send("attack", {"target": target_id})
+	# QWERTY number row (1..9): trigger the matching action bar slot
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
+			_trigger_slot(event.keycode - KEY_1)
+
+
+func _trigger_slot(slot: int) -> void:
+	if not joined or slot < 0 or slot >= abilities.size():
+		return
+	var ab: Dictionary = abilities[slot]
+	if ab.id == "attack":
+		if target_id == "":
+			hud.show_notice("Select a target first", Color.ORANGE)
+			return
+		_send("attack", {"target": target_id})
+		return
+	if ab.kind == "damage" and target_id == "":
+		hud.show_notice("Select a target first", Color.ORANGE)
+		return
+	_send("cast", {"ability": ab.id, "target": target_id})
+
+
+func _draw_effect(fx: Dictionary) -> void:
+	var t: float = clampf(fx.age / fx.duration, 0.0, 1.0)
+	var c: Color = fx.color
+	if fx.kind == "damage":
+		c.a = 1.0 - t
+		var a: Vector2 = fx.from * TILE
+		var b: Vector2 = fx.to * TILE
+		draw_line(a, b, c, 4.0)
+		draw_circle(b, (0.35 + t * 0.4) * TILE, Color(c.r, c.g, c.b, (1.0 - t) * 0.6))
+	else:
+		var max_r: float = maxf(fx.radius, 1.1) * TILE
+		var r: float = max_r * (0.25 + 0.75 * t)
+		var center: Vector2 = fx.from * TILE
+		draw_circle(center, r, Color(c.r, c.g, c.b, (1.0 - t) * 0.22))
+		draw_arc(center, r, 0.0, TAU, 32, Color(c.r, c.g, c.b, 1.0 - t), 3.0)
 			
 func _monster_at(world_pos: Vector2) -> String:
 	for id in monsters:

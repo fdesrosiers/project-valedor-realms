@@ -79,12 +79,13 @@ func (w *World) returnHome(m *Monster, dt float64) {
 }
 
 // damagePlayer applies damage to a player. A killed player respawns at the
-// world spawn with full health, and monsters chasing them give up.
+// world spawn with full health and mana, and monsters chasing them give up.
 func (w *World) damagePlayer(source EntityID, p *Player, amount int) {
 	p.HP -= amount
 	killed := p.HP <= 0
 	if killed {
 		p.HP = p.MaxHP
+		p.Mana = float64(p.MaxMana)
 		p.Pos = w.spawn
 		for _, m := range w.monsters {
 			if m.target == p.ID {
