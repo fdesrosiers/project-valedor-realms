@@ -1,0 +1,32 @@
+{
+  "wolf_cull": {
+    "name": "Thinning the Pack",
+    "giver": "elder",
+    "description": "Wolves prowl closer to the village every night. Slay five of them before they grow any bolder.",
+    "objectives": [
+      { "kind": "kill", "target": "wolf", "count": 5 }
+    ],
+    "rewards": { "xp": 100, "items": ["minor_healing_potion", "mana_potion"] }
+  },
+  "wolf_pelts": {
+    "name": "Pelts for the Winter",
+    "giver": "elder",
+    "requires": "wolf_cull",
+    "description": "Winter is coming and the village needs warm cloaks. Bring me four wolf pelts.",
+    "objectives": [
+      { "kind": "collect", "target": "wolf_pelt", "count": 4 }
+    ],
+    "rewards": { "xp": 150, "items": ["wolf_hide_vest"] }
+  },
+  "alpha_hunt": {
+    "name": "Leader of the Pack",
+    "giver": "elder",
+    "requires": "wolf_pelts",
+    "minLevel": 3,
+    "description": "An Alpha Wolf leads the pack from its den in the south-east. Put an end to it. Bring friends.",
+    "objectives": [
+      { "kind": "kill", "target": "alpha_wolf", "count": 1 }
+    ],
+    "rewards": { "xp": 300, "items": ["elders_charm"] }
+  }
+}
