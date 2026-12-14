@@ -8,12 +8,18 @@ signal invite_answered(accepted: bool)
 signal item_used(index: int)
 signal item_unequipped(slot: String)
 signal party_leave_requested
+signal quest_accept_requested(quest_id: String)
+signal quest_complete_requested(quest_id: String)
+signal quest_abandon_requested(quest_id: String)
+signal quest_dialog_closed
 
 const CLASSES := [
 	{"id": "warrior", "label": "Warrior", "summary": "120 HP · 50 Mana"},
 	{"id": "mage", "label": "Mage", "summary": "80 HP · 150 Mana"},
 ]
 const EQUIP_SLOTS := ["weapon", "armor", "trinket"]
+const GOLD_TEXT := Color("#facc15")
+const DONE_TEXT := Color("#86efac")
 const EFFECT_COLORS := {
 	"slow": Color("#60a5fa"),
 	"dot": Color("#ff6b2b"),
@@ -47,6 +53,17 @@ var equip_box: VBoxContainer
 var bag_grid: GridContainer
 var bag_title: Label
 
+var quest_tracker: PanelContainer
+var tracker_rows: VBoxContainer
+var quest_dialog: PanelContainer
+var dialog_title: Label
+var dialog_rows: VBoxContainer
+var dialog_npc := ""               # NPC whose dialog is open ("" = closed)
+var quest_log: Array = []          # last quest log from the server
+var npc_names := {}                # npc id -> name
+var abandon_confirm: ConfirmationDialog
+var abandon_quest_id := ""         # quest waiting for the player's confirmation
+
 
 func _ready() -> void:
 	var fill := StyleBoxFlat.new()
@@ -79,6 +96,9 @@ func _ready() -> void:
 	_build_party_panel()
 	_build_invite_panel()
 	_build_inventory_panel()
+	_build_quest_tracker()
+	_build_quest_dialog()
+	_build_abandon_confirm()
 	_build_join_overlay()
 
 
@@ -353,7 +373,7 @@ func hide_invite() -> void:
 
 func _build_inventory_panel() -> void:
 	inventory_panel = PanelContainer.new()
-	inventory_panel.position = Vector2(900, 110)
+	inventory_panel.position = Vector2(900, 230)   # below the quest tracker
 	inventory_panel.visible = false
 	add_child(inventory_panel)
 
@@ -421,17 +441,227 @@ func _item_button(item, empty_label: String) -> Button:
 	btn.tooltip_text = _item_tooltip(item)
 	if str(item.slot) == "consumable":
 		btn.modulate = Color("#bbf7d0")
+	elif str(item.slot) == "quest":
+		btn.modulate = Color("#fde68a")   # quest items: yellowish, like in WoW
 	return btn
 
 
 func _item_tooltip(item: Dictionary) -> String:
-	var lines: Array = [str(item.name), str(item.slot).capitalize()]
+	var lines: Array = [str(item.name), "Quest Item" if str(item.slot) == "quest" else str(item.slot).capitalize()]
 	if int(item.get("attack", 0)) > 0: lines.append("+%d Attack" % int(item.attack))
 	if int(item.get("bonusHp", 0)) > 0: lines.append("+%d Max HP" % int(item.bonusHp))
 	if int(item.get("bonusMana", 0)) > 0: lines.append("+%d Max Mana" % int(item.bonusMana))
 	if int(item.get("heal", 0)) > 0: lines.append("Restores %d HP" % int(item.heal))
 	if int(item.get("restoreMana", 0)) > 0: lines.append("Restores %d Mana" % int(item.restoreMana))
 	return "\n".join(PackedStringArray(lines))
+
+
+# --- Quests: tracker (top right) and NPC dialog (center) ------------------
+
+func _build_quest_tracker() -> void:
+	quest_tracker = PanelContainer.new()
+	quest_tracker.position = Vector2(1016, 16)
+	quest_tracker.custom_minimum_size = Vector2(248, 0)
+	quest_tracker.visible = false
+	# Purely informative: let clicks go through to the world underneath.
+	quest_tracker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(quest_tracker)
+
+	var margin := _margin(10, 8)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	quest_tracker.add_child(margin)
+
+	tracker_rows = VBoxContainer.new()
+	tracker_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(tracker_rows)
+
+
+func _build_quest_dialog() -> void:
+	quest_dialog = PanelContainer.new()
+	quest_dialog.position = Vector2(400, 90)
+	quest_dialog.custom_minimum_size = Vector2(480, 0)
+	quest_dialog.visible = false
+	add_child(quest_dialog)
+
+	var margin := _margin(16, 12)
+	quest_dialog.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	margin.add_child(box)
+
+	dialog_title = Label.new()
+	dialog_title.add_theme_font_size_override("font_size", 20)
+	dialog_title.add_theme_color_override("font_color", Color("#c4b5fd"))
+	box.add_child(dialog_title)
+
+	dialog_rows = VBoxContainer.new()
+	dialog_rows.add_theme_constant_override("separation", 6)
+	box.add_child(dialog_rows)
+
+	var close := Button.new()
+	close.text = "Goodbye [Esc]"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(func():
+		hide_quest_dialog()
+		quest_dialog_closed.emit())
+	box.add_child(close)
+
+
+## entries: the server's quest log [{id, name, description, giver, status,
+## objectives: [{kind, name, count, progress}], rewardXp, rewardItems}].
+## Called only when the server sends a new log, so rebuilding is cheap.
+func set_quests(entries: Array, names: Dictionary) -> void:
+	quest_log = entries
+	npc_names = names
+	_rebuild_tracker()
+	if quest_dialog.visible:
+		_rebuild_dialog()
+
+
+func show_quest_dialog(npc_id: String, npc_name: String) -> void:
+	dialog_npc = npc_id
+	dialog_title.text = npc_name
+	_rebuild_dialog()
+	quest_dialog.visible = true
+
+
+func hide_quest_dialog() -> void:
+	dialog_npc = ""
+	quest_dialog.visible = false
+
+
+func _rebuild_tracker() -> void:
+	for child in tracker_rows.get_children():
+		child.queue_free()
+	var shown := 0
+	for q in quest_log:
+		if q.status != "active" and q.status != "ready":
+			continue   # the tracker only follows accepted quests
+		shown += 1
+		var ready: bool = q.status == "ready"
+		# Title row: quest name + a small Abandon button on the right.
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var title := _label(str(q.name), GOLD_TEXT if ready else Color.WHITE)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(title)
+		row.add_child(_abandon_button(q, true))
+		tracker_rows.add_child(row)
+		for o in q.objectives:
+			var done := int(o.progress) >= int(o.count)
+			tracker_rows.add_child(_label("  " + _objective_text(o), DONE_TEXT if done else Color("#d1d5db")))
+		if ready:
+			tracker_rows.add_child(_label("  Return to %s" % npc_names.get(q.giver, "the quest giver"), DONE_TEXT))
+	quest_tracker.visible = shown > 0
+
+
+func _rebuild_dialog() -> void:
+	for child in dialog_rows.get_children():
+		child.queue_free()
+	# Ready quests first (the reason you came back), then new ones, then the rest.
+	var order := {"ready": 0, "available": 1, "active": 2}
+	var mine: Array = quest_log.filter(func(q): return q.giver == dialog_npc)
+	mine.sort_custom(func(a, b): return order.get(a.status, 9) < order.get(b.status, 9))
+	if mine.is_empty():
+		dialog_rows.add_child(_label("I have nothing for you right now, traveler.", Color("#d1d5db")))
+		return
+	for q in mine:
+		_add_quest_entry(q)
+
+
+func _add_quest_entry(q: Dictionary) -> void:
+	var title := _label(str(q.name), GOLD_TEXT)
+	title.add_theme_font_size_override("font_size", 17)
+	dialog_rows.add_child(title)
+
+	var desc := _label(str(q.get("description", "")), Color("#e5e7eb"))
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.custom_minimum_size = Vector2(448, 0)
+	dialog_rows.add_child(desc)
+
+	for o in q.objectives:
+		dialog_rows.add_child(_label("• " + _objective_text(o), Color("#d1d5db")))
+
+	var rewards: Array = ["%d XP" % int(q.get("rewardXp", 0))]
+	for it in q.get("rewardItems", []):
+		rewards.append(str(it.name))
+	dialog_rows.add_child(_label("Rewards: " + ", ".join(PackedStringArray(rewards)), Color("#fde68a")))
+
+	var btn := Button.new()
+	btn.focus_mode = Control.FOCUS_NONE
+	var quest_id: String = q.id
+	match str(q.status):
+		"available":
+			btn.text = "Accept quest"
+			btn.pressed.connect(func(): quest_accept_requested.emit(quest_id))
+		"ready":
+			btn.text = "Complete quest"
+			btn.modulate = Color("#bbf7d0")
+			btn.pressed.connect(func(): quest_complete_requested.emit(quest_id))
+		_:
+			btn.text = "In progress…"
+			btn.disabled = true
+	if q.status == "available":
+		dialog_rows.add_child(btn)
+	else:
+		# Accepted quests can also be dropped from here.
+		var buttons := HBoxContainer.new()
+		buttons.add_theme_constant_override("separation", 8)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		buttons.add_child(btn)
+		buttons.add_child(_abandon_button(q, false))
+		dialog_rows.add_child(buttons)
+	dialog_rows.add_child(HSeparator.new())
+
+
+# --- Abandon (with confirmation) --------------------------------------------
+
+func _build_abandon_confirm() -> void:
+	# A real confirmation step: one misclick must not wipe 4/5 wolves.
+	abandon_confirm = ConfirmationDialog.new()
+	abandon_confirm.title = "Abandon quest"
+	abandon_confirm.ok_button_text = "Abandon"
+	abandon_confirm.cancel_button_text = "Keep it"
+	abandon_confirm.confirmed.connect(func():
+		if abandon_quest_id != "":
+			quest_abandon_requested.emit(abandon_quest_id)
+		abandon_quest_id = "")
+	add_child(abandon_confirm)
+
+
+func _abandon_button(q: Dictionary, small: bool) -> Button:
+	var btn := Button.new()
+	btn.text = "Abandon"
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.tooltip_text = "Drop this quest (kill progress is lost, items are kept)"
+	btn.modulate = Color("#fca5a5")
+	if small:
+		btn.flat = true
+		btn.add_theme_font_size_override("font_size", 11)
+	var quest_id: String = q.id
+	var quest_name: String = q.name
+	btn.pressed.connect(func(): _ask_abandon(quest_id, quest_name))
+	return btn
+
+
+func _ask_abandon(quest_id: String, quest_name: String) -> void:
+	abandon_quest_id = quest_id
+	abandon_confirm.dialog_text = "Abandon \"%s\"?\nKill progress will be lost; collected items stay in your bag." % quest_name
+	abandon_confirm.popup_centered()
+
+
+func _objective_text(o: Dictionary) -> String:
+	var verb := "slain" if str(o.kind) == "kill" else "collected"
+	return "%s %s: %d/%d" % [o.name, verb, int(o.progress), int(o.count)]
+
+
+func _label(text: String, color: Color) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_color_override("font_color", color)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
 
 
 func _margin(h: int, v: int) -> MarginContainer:

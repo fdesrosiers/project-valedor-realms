@@ -162,6 +162,21 @@ func (g *Game) Unequip(id world.EntityID, slot string) {
 	g.act(id, protocol.TypeUnequip, func(w *world.World) error { return w.Unequip(id, world.ItemSlot(slot)) })
 }
 
+// QuestAccept starts a quest offered by a nearby NPC.
+func (g *Game) QuestAccept(id world.EntityID, quest string) {
+	g.act(id, protocol.TypeQuestAccept, func(w *world.World) error { return w.AcceptQuest(id, quest) })
+}
+
+// QuestComplete turns in a finished quest.
+func (g *Game) QuestComplete(id world.EntityID, quest string) {
+	g.act(id, protocol.TypeQuestComplete, func(w *world.World) error { return w.CompleteQuest(id, quest) })
+}
+
+// QuestAbandon drops an active quest.
+func (g *Game) QuestAbandon(id world.EntityID, quest string) {
+	g.act(id, protocol.TypeQuestAbandon, func(w *world.World) error { return w.AbandonQuest(id, quest) })
+}
+
 func (g *Game) act(id world.EntityID, action string, do func(w *world.World) error) {
 	g.submit(actionCmd{id: id, action: action, do: do})
 }
@@ -198,17 +213,38 @@ func (g *Game) step() {
 	g.world.Tick(1.0 / float64(g.tickRate))
 	// Events first, then state: the client must see the damage on the
 	// monster before the state that may remove it (killing blow).
-	inventorySent := make(map[world.EntityID]bool)
+	sent := make(onceSet)
 	for _, e := range g.world.DrainEvents() {
-		g.deliver(e, inventorySent)
+		g.deliver(e, sent)
 	}
 	msg := encodeState(g.world.Snapshot())
 	g.broadcast(msg, "")
 }
 
-// deliver routes one domain event: most are broadcast, but party and
-// inventory events concern a single player and go only to them.
-func (g *Game) deliver(e any, inventorySent map[world.EntityID]bool) {
+// onceSet remembers which "full refresh" messages (inventory, quest log) were
+// already sent to which player during this tick. Those messages carry the
+// complete, final state, so several changes in one tick (loot + equip, or a
+// kill that bumps two quests...) need only one message.
+type onceSet map[onceKey]bool
+
+type onceKey struct {
+	player world.EntityID
+	msg    string
+}
+
+// first reports whether this is the first (player, msg) of the tick.
+func (s onceSet) first(player world.EntityID, msg string) bool {
+	k := onceKey{player: player, msg: msg}
+	if s[k] {
+		return false
+	}
+	s[k] = true
+	return true
+}
+
+// deliver routes one domain event: most are broadcast, but party, inventory
+// and quest events concern a single player and go only to them.
+func (g *Game) deliver(e any, sent onceSet) {
 	switch e := e.(type) {
 	case world.PartyInvited:
 		g.sendTo(e.To, protocol.PartyInviteReceived{Type: protocol.TypePartyInvite, From: string(e.From), Name: e.FromName})
@@ -223,14 +259,21 @@ func (g *Game) deliver(e any, inventorySent map[world.EntityID]bool) {
 	case world.ItemLooted:
 		g.sendTo(e.Player, protocol.ItemLooted{Type: protocol.TypeItemLooted, Item: e.Item, Name: e.Name})
 	case world.InventoryChanged:
-		// Several changes in one tick (loot + equip...) need one message only:
-		// it carries the full, final inventory anyway.
-		if !inventorySent[e.Player] {
-			inventorySent[e.Player] = true
+		if sent.first(e.Player, protocol.TypeInventory) {
 			if inv, ok := g.inventory(e.Player); ok {
 				g.sendTo(e.Player, inv)
 			}
 		}
+	case world.QuestsChanged:
+		// Built when the event is delivered, so it is already the state at
+		// the END of the tick: later changes in this tick are included.
+		if sent.first(e.Player, protocol.TypeQuests) {
+			if log, ok := g.questLog(e.Player); ok {
+				g.sendTo(e.Player, log)
+			}
+		}
+	case world.QuestCompleted:
+		g.sendTo(e.Player, protocol.QuestCompleted{Type: protocol.TypeQuestCompleted, Quest: e.Quest, Name: e.Name, XP: e.XP})
 	default:
 		if msg, ok := encodeEvent(e); ok {
 			g.broadcast(msg, "")
@@ -263,6 +306,31 @@ func (g *Game) inventory(id world.EntityID) (protocol.Inventory, bool) {
 		inv.Equipment[string(slot)] = itemInfo(it)
 	}
 	return inv, true
+}
+
+func (g *Game) questLog(id world.EntityID) (protocol.Quests, bool) {
+	log, ok := g.world.QuestLog(id)
+	if !ok {
+		return protocol.Quests{}, false
+	}
+	msg := protocol.Quests{Type: protocol.TypeQuests, Quests: make([]protocol.QuestInfo, len(log))}
+	for i, q := range log {
+		info := protocol.QuestInfo{
+			ID: q.ID, Name: q.Name, Description: q.Description, Giver: string(q.Giver),
+			Status: string(q.Status), RewardXP: q.RewardXP,
+			Objectives: make([]protocol.ObjectiveInfo, len(q.Objectives)),
+		}
+		for j, o := range q.Objectives {
+			info.Objectives[j] = protocol.ObjectiveInfo{
+				Kind: string(o.Kind), Target: o.Target, Name: o.Name, Count: o.Count, Progress: o.Progress,
+			}
+		}
+		for _, it := range q.RewardItems {
+			info.RewardItems = append(info.RewardItems, itemInfo(it))
+		}
+		msg.Quests[i] = info
+	}
+	return msg, true
 }
 
 func itemInfo(it world.Item) protocol.ItemInfo {
@@ -309,8 +377,13 @@ func (g *Game) welcome(id world.EntityID) []byte {
 			}
 		}
 	}
+	var npcs []protocol.NPCInfo
+	for _, n := range g.world.NPCs() {
+		npcs = append(npcs, protocol.NPCInfo{ID: string(n.ID), Name: n.Name, X: n.Pos.X, Y: n.Pos.Y})
+	}
 	return mustJSON(protocol.Welcome{
 		Type: protocol.TypeWelcome, ID: string(id), TickRate: g.tickRate, Map: info, Abilities: abilities,
+		NPCs: npcs,
 	})
 }
 
@@ -389,6 +462,9 @@ func (g *Game) handleJoin(c joinCmd) {
 	if inv, ok := g.inventory(id); ok {
 		c.sender.Send(mustJSON(inv)) // starting items
 	}
+	if log, ok := g.questLog(id); ok {
+		c.sender.Send(mustJSON(log)) // quests available at level 1
+	}
 	c.reply <- joinResult{id: id}
 	log.Printf("%s joined as %q", id, name)
 }
@@ -460,6 +536,10 @@ func reasonFor(err error) string {
 		return protocol.ReasonBagFull
 	case errors.Is(err, world.ErrInvalidItem):
 		return protocol.ReasonInvalidItem
+	case errors.Is(err, world.ErrQuestUnavailable):
+		return protocol.ReasonQuestUnavailable
+	case errors.Is(err, world.ErrQuestNotReady):
+		return protocol.ReasonQuestNotReady
 	default:
 		return protocol.ReasonUnknown
 	}

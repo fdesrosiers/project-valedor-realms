@@ -76,19 +76,37 @@ type Unequip struct {
 	Slot string `json:"slot"`
 }
 
+// QuestAccept asks to start a quest offered by a nearby NPC.
+type QuestAccept struct {
+	Quest string `json:"quest"`
+}
+
+// QuestComplete asks to turn in a finished quest to its (nearby) NPC.
+type QuestComplete struct {
+	Quest string `json:"quest"`
+}
+
+// QuestAbandon asks to drop an active quest (works anywhere).
+type QuestAbandon struct {
+	Quest string `json:"quest"`
+}
+
 // registry maps a message type to a function creating an empty struct for it.
 var registry = map[string]func() any{
-	TypeJoin:         func() any { return &Join{} },
-	TypeInput:        func() any { return &Input{} },
-	TypeAttack:       func() any { return &Attack{} },
-	TypeCast:         func() any { return &Cast{} },
-	TypePartyInvite:  func() any { return &PartyInvite{} },
-	TypePartyAccept:  func() any { return &PartyAccept{} },
-	TypePartyDecline: func() any { return &PartyDecline{} },
-	TypePartyLeave:   func() any { return &PartyLeave{} },
-	TypePickup:       func() any { return &Pickup{} },
-	TypeUseItem:      func() any { return &UseItem{} },
-	TypeUnequip:      func() any { return &Unequip{} },
+	TypeJoin:          func() any { return &Join{} },
+	TypeInput:         func() any { return &Input{} },
+	TypeAttack:        func() any { return &Attack{} },
+	TypeCast:          func() any { return &Cast{} },
+	TypePartyInvite:   func() any { return &PartyInvite{} },
+	TypePartyAccept:   func() any { return &PartyAccept{} },
+	TypePartyDecline:  func() any { return &PartyDecline{} },
+	TypePartyLeave:    func() any { return &PartyLeave{} },
+	TypePickup:        func() any { return &Pickup{} },
+	TypeUseItem:       func() any { return &UseItem{} },
+	TypeUnequip:       func() any { return &Unequip{} },
+	TypeQuestAccept:   func() any { return &QuestAccept{} },
+	TypeQuestComplete: func() any { return &QuestComplete{} },
+	TypeQuestAbandon:  func() any { return &QuestAbandon{} },
 }
 
 // DecodeClient parses a raw client message and returns a pointer to the

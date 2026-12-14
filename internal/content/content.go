@@ -1,4 +1,5 @@
-// Package content loads game data (monsters, classes, zones) from JSON files.
+// Package content loads game data (monsters, classes, items, quests, zones)
+// from JSON files.
 // The game engine reads it; it never hard-codes it.
 package content
 
@@ -54,7 +55,7 @@ type EffectTemplate struct {
 // ItemTemplate describes one item, as written in items.json.
 type ItemTemplate struct {
 	Name        string `json:"name"`
-	Slot        string `json:"slot"` // "weapon", "armor", "trinket", "consumable"
+	Slot        string `json:"slot"` // "weapon", "armor", "trinket", "consumable", "quest"
 	Attack      int    `json:"attack,omitempty"`
 	BonusHP     int    `json:"bonusHp,omitempty"`
 	BonusMana   int    `json:"bonusMana,omitempty"`
@@ -93,9 +94,42 @@ type Spawn struct {
 	Y       float64 `json:"y"`
 }
 
+// NPCSpawn places a friendly NPC (a quest giver) in a zone.
+type NPCSpawn struct {
+	ID   string  `json:"id"` // referenced by quests' "giver"
+	Name string  `json:"name"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
+}
+
 // Zone is the content of one zone file.
 type Zone struct {
-	Spawns []Spawn `json:"spawns"`
+	Spawns []Spawn    `json:"spawns"`
+	NPCs   []NPCSpawn `json:"npcs,omitempty"`
+}
+
+// QuestTemplate describes one quest, as written in quests.json.
+type QuestTemplate struct {
+	Name        string              `json:"name"`
+	Giver       string              `json:"giver"`              // NPC id in the zone file
+	Requires    string              `json:"requires,omitempty"` // quest to finish first
+	MinLevel    int                 `json:"minLevel,omitempty"`
+	Description string              `json:"description"`
+	Objectives  []ObjectiveTemplate `json:"objectives"`
+	Rewards     RewardTemplate      `json:"rewards"`
+}
+
+// ObjectiveTemplate is one quest objective: kill monsters or collect items.
+type ObjectiveTemplate struct {
+	Kind   string `json:"kind"`   // "kill" or "collect"
+	Target string `json:"target"` // monster kind (kill) or item id (collect)
+	Count  int    `json:"count"`
+}
+
+// RewardTemplate is what turning in a quest gives.
+type RewardTemplate struct {
+	XP    int      `json:"xp"`
+	Items []string `json:"items,omitempty"`
 }
 
 // Content is everything loaded at startup.
@@ -103,11 +137,12 @@ type Content struct {
 	Monsters map[string]MonsterTemplate // key = monster kind, e.g. "wolf"
 	Classes  map[string]ClassTemplate   // key = class id, e.g. "warrior"
 	Items    map[string]ItemTemplate    // key = item id, e.g. "rusty_sword"
+	Quests   map[string]QuestTemplate   // key = quest id, e.g. "wolf_cull"
 	Zone     Zone
 }
 
-// Load reads monsters.json, classes.json, items.json and zone1.json from fsys
-// and validates them.
+// Load reads monsters.json, classes.json, items.json, quests.json and
+// zone1.json from fsys and validates them.
 // Taking an fs.FS (not a path) lets tests use an in-memory file system.
 func Load(fsys fs.FS) (*Content, error) {
 	c := &Content{}
@@ -118,6 +153,9 @@ func Load(fsys fs.FS) (*Content, error) {
 		return nil, err
 	}
 	if err := readJSON(fsys, "items.json", &c.Items); err != nil {
+		return nil, err
+	}
+	if err := readJSON(fsys, "quests.json", &c.Quests); err != nil {
 		return nil, err
 	}
 	if err := readJSON(fsys, "zone1.json", &c.Zone); err != nil {
@@ -209,6 +247,27 @@ func (t ClassTemplate) Stats(id string) world.ClassStats {
 		Abilities:     abilities,
 		StartingItems: t.StartingItems,
 	}
+}
+
+// Quest converts a quest template into the world's quest. Objectives get a
+// display name ("Wolf", "Wolf Pelt") looked up in the monster and item data,
+// so the client can show it without knowing those files.
+func (c *Content) Quest(id string) world.Quest {
+	t := c.Quests[id]
+	q := world.Quest{
+		ID: id, Name: t.Name, Description: t.Description, Giver: world.EntityID(t.Giver),
+		Requires: t.Requires, MinLevel: t.MinLevel,
+		RewardXP: t.Rewards.XP, RewardItems: t.Rewards.Items,
+		Objectives: make([]world.Objective, len(t.Objectives)),
+	}
+	for i, o := range t.Objectives {
+		name := c.Items[o.Target].Name
+		if world.ObjectiveKind(o.Kind) == world.ObjectiveKill {
+			name = c.Monsters[o.Target].Name
+		}
+		q.Objectives[i] = world.Objective{Kind: world.ObjectiveKind(o.Kind), Target: o.Target, Name: name, Count: o.Count}
+	}
+	return q
 }
 
 func readJSON(fsys fs.FS, name string, v any) error {
@@ -323,6 +382,72 @@ func (c *Content) validate() error {
 			return fmt.Errorf("content: zone1.json spawn #%d: unknown monster %q", i, s.Monster)
 		}
 	}
+	npcs := make(map[string]bool, len(c.Zone.NPCs))
+	for i, n := range c.Zone.NPCs {
+		if n.ID == "" || n.Name == "" {
+			return fmt.Errorf("content: zone1.json npc #%d: id and name are required", i)
+		}
+		if npcs[n.ID] {
+			return fmt.Errorf("content: zone1.json: duplicate npc %q", n.ID)
+		}
+		npcs[n.ID] = true
+	}
+	for id, q := range c.Quests {
+		if err := c.validateQuest(id, q, npcs); err != nil {
+			return fmt.Errorf("content: quest %q: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func (c *Content) validateQuest(id string, q QuestTemplate, npcs map[string]bool) error {
+	if q.Name == "" {
+		return fmt.Errorf("name is required")
+	}
+	if !npcs[q.Giver] {
+		return fmt.Errorf("unknown giver npc %q", q.Giver)
+	}
+	if q.MinLevel < 0 || q.Rewards.XP < 0 {
+		return fmt.Errorf("minLevel and rewards.xp must be >= 0")
+	}
+	// Follow the "requires" chain: it must end, and never come back to a
+	// quest already seen. A cycle (a needs b, b needs a) would make every
+	// quest in it impossible to ever start.
+	seen := map[string]bool{id: true}
+	for prev := q.Requires; prev != ""; prev = c.Quests[prev].Requires {
+		if _, ok := c.Quests[prev]; !ok {
+			return fmt.Errorf("requires unknown quest %q", prev)
+		}
+		if seen[prev] {
+			return fmt.Errorf("requires chain loops back to %q", prev)
+		}
+		seen[prev] = true
+	}
+	if len(q.Objectives) == 0 {
+		return fmt.Errorf("needs at least one objective")
+	}
+	for i, o := range q.Objectives {
+		if o.Count < 1 {
+			return fmt.Errorf("objective #%d: count must be >= 1", i)
+		}
+		switch world.ObjectiveKind(o.Kind) {
+		case world.ObjectiveKill:
+			if _, ok := c.Monsters[o.Target]; !ok {
+				return fmt.Errorf("objective #%d: unknown monster %q", i, o.Target)
+			}
+		case world.ObjectiveCollect:
+			if _, ok := c.Items[o.Target]; !ok {
+				return fmt.Errorf("objective #%d: unknown item %q", i, o.Target)
+			}
+		default:
+			return fmt.Errorf("objective #%d: unknown kind %q", i, o.Kind)
+		}
+	}
+	for _, item := range q.Rewards.Items {
+		if _, ok := c.Items[item]; !ok {
+			return fmt.Errorf("unknown reward item %q", item)
+		}
+	}
 	return nil
 }
 
@@ -385,6 +510,10 @@ func validateItem(it ItemTemplate) error {
 	case world.SlotConsumable:
 		if it.Heal == 0 && it.RestoreMana == 0 {
 			return fmt.Errorf("a consumable must heal or restore mana")
+		}
+	case world.SlotQuest:
+		if it.Attack > 0 || it.BonusHP > 0 || it.BonusMana > 0 || it.Heal > 0 || it.RestoreMana > 0 {
+			return fmt.Errorf("quest items have no stats")
 		}
 	default:
 		return fmt.Errorf("unknown slot %q", it.Slot)

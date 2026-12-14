@@ -10,6 +10,8 @@ const MONSTER_COLOR := Color("#8b1a1a")
 const GOLD := Color("#facc15")
 const FLOAT_DURATION := 1.0 # seconds a floating text stays visible
 const CLICK_RADIUS := 0.6   # tiles: how close a click must be to select something
+const QUEST_RANGE := 3.0    # tiles: same as the server's QuestRange (UX only, the server checks)
+const NPC_COLOR := Color("#c4b5fd")
 @export var server_url := "ws://localhost:8080/ws"
 @export var player_name := ""   # empty = server picks "Hero N"
 @export_enum("warrior", "mage") var player_class: String = "warrior"
@@ -28,6 +30,10 @@ var target_id := ""         # selected monster OR player ("" = none)
 var party_leader := ""
 var party_members: Array = []   # player ids, me included; empty = no party
 var invite_from := ""       # who invited us ("" = no pending invite)
+var npcs := {}              # id -> {id, name, pos}; static, from welcome
+var quests: Array = []      # my quest log, as last sent by the server
+var quests_received := false
+var talking_to := ""        # NPC whose quest dialog is open ("" = none)
 
 const REASONS := {
 	"out_of_range": "Out of range",
@@ -43,6 +49,8 @@ const REASONS := {
 	"not_in_party": "You are not in a party",
 	"bag_full": "Your bag is full",
 	"invalid_item": "Invalid item",
+	"quest_unavailable": "Quest not available",
+	"quest_not_ready": "Quest objectives are not complete",
 }
 
 const BASIC_ATTACK := {
@@ -84,6 +92,10 @@ func _ready() -> void:
 	hud.item_used.connect(func(index: int): _send("use_item", {"index": index}))
 	hud.item_unequipped.connect(func(slot: String): _send("unequip", {"slot": slot}))
 	hud.party_leave_requested.connect(func(): _send("party_leave"))
+	hud.quest_accept_requested.connect(func(quest_id: String): _send("quest_accept", {"quest": quest_id}))
+	hud.quest_complete_requested.connect(func(quest_id: String): _send("quest_complete", {"quest": quest_id}))
+	hud.quest_abandon_requested.connect(func(quest_id: String): _send("quest_abandon", {"quest": quest_id}))
+	hud.quest_dialog_closed.connect(func(): talking_to = "")
 	var auto_join := false
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--class="):
@@ -150,6 +162,9 @@ func _process(delta: float) -> void:
 		hud.set_xp(me.xp, me.xp_next)
 		hud.set_mana(me.mana, me.max_mana)
 		hud.set_effects(me.effects)
+		# Walking away from an NPC closes its dialog, like in WoW.
+		if talking_to != "" and me.pos.distance_to(npcs[talking_to].pos) > QUEST_RANGE + 1.0:
+			_close_quest_dialog()
 	hud.set_party(_party_rows())
 	queue_redraw()
 
@@ -180,6 +195,8 @@ func _handle(text: String) -> void:
 			for ab in msg.get("abilities", []):
 				abilities.append(ab)
 			hud.set_abilities(abilities)
+			for n in msg.get("npcs", []):
+				npcs[n.id] = {"id": n.id, "name": n.name, "pos": Vector2(n.x, n.y)}
 			print("Joined as ", my_id)
 		"player_joined":
 			hud.show_notice("%s has joined" % msg.name)
@@ -233,6 +250,15 @@ func _handle(text: String) -> void:
 			hud.set_inventory(msg.get("bag", []), msg.get("equipment", {}), int(msg.get("bagSize", 16)))
 		"item_looted":
 			hud.show_notice("You receive %s" % msg.name, GOLD)
+		"quests":
+			var new_log: Array = msg.get("quests", [])
+			if quests_received:
+				_announce_quest_changes(quests, new_log)
+			quests_received = true
+			quests = new_log
+			hud.set_quests(quests, _npc_names())
+		"quest_completed":
+			hud.show_notice("Quest complete: %s  (+%d XP)" % [msg.name, int(msg.xp)], GOLD)
 		"party_invite":
 			invite_from = msg.from
 			hud.show_invite(msg.name)
@@ -246,6 +272,66 @@ func _handle(text: String) -> void:
 				hud.show_notice("You are no longer in a party")
 			elif not party_members.is_empty() and not was_in_party:
 				hud.show_notice("You joined a party", Color("#86efac"))
+
+
+## The server sends the whole quest log; we compare it with the previous one
+## to tell the player what just happened ("Wolf: 3/5", "quest accepted"...).
+func _announce_quest_changes(old_log: Array, new_log: Array) -> void:
+	var before := {}
+	for q in old_log:
+		before[q.id] = q
+	for q in new_log:
+		var old = before.get(q.id)
+		if old == null:
+			if q.status == "available":
+				hud.show_notice("New quest available from %s: %s" % [_npc_name(q.giver), q.name], GOLD)
+			continue
+		if old.status != "available" and q.status == "available":
+			hud.show_notice("Quest abandoned: %s" % q.name, Color.ORANGE)
+			continue   # progress went back to 0: no "Wolf: 0/5" notices
+		if old.status == "available" and q.status != "available":
+			hud.show_notice("Quest accepted: %s" % q.name, GOLD)
+		for i in range(q.objectives.size()):
+			var o: Dictionary = q.objectives[i]
+			if i < old.objectives.size() and int(o.progress) > int(old.objectives[i].progress):
+				hud.show_notice("%s: %d/%d" % [o.name, int(o.progress), int(o.count)], Color("#fde68a"))
+		if old.status != "ready" and q.status == "ready":
+			hud.show_notice("%s complete! Return to %s" % [q.name, _npc_name(q.giver)], Color("#86efac"))
+
+
+func _npc_name(id: String) -> String:
+	return npcs[id].name if npcs.has(id) else id
+
+
+func _npc_names() -> Dictionary:
+	var names := {}
+	for id in npcs:
+		names[id] = npcs[id].name
+	return names
+
+
+## What floats above an NPC's head, for THIS player:
+##   "?" gold = a quest is ready to turn in,  "!" gold = a new quest to take,
+##   "?" grey = a quest in progress.  "" = nothing to do here.
+func _npc_marker(npc_id: String) -> Dictionary:
+	var marker := {}
+	for q in quests:
+		if q.giver != npc_id:
+			continue
+		match str(q.status):
+			"ready":
+				return {"text": "?", "color": GOLD}   # the most useful info wins
+			"available":
+				marker = {"text": "!", "color": GOLD}
+			"active":
+				if marker.is_empty():
+					marker = {"text": "?", "color": Color("#9ca3af")}
+	return marker
+
+
+func _close_quest_dialog() -> void:
+	talking_to = ""
+	hud.hide_quest_dialog()
 
 
 func _float(text: String, pos: Vector2, color: Color) -> void:
@@ -315,6 +401,8 @@ func _draw() -> void:
 
 	for id in loot:
 		_draw_loot(loot[id])
+	for id in npcs:
+		_draw_npc(npcs[id])
 	# Monsters first, so players are drawn on top
 	for id in monsters:
 		_draw_entity(monsters[id], false)
@@ -379,6 +467,20 @@ func _draw_status(e: Dictionary, top_left: Vector2, size: Vector2) -> void:
 				for i in 3:
 					var a := t + i * TAU / 3.0
 					draw_circle(center + Vector2(cos(a) * 10, -size.y * 0.75 + sin(a) * 3), 3.0, EFFECT_COLORS.stun)
+
+
+func _draw_npc(n: Dictionary) -> void:
+	var center: Vector2 = n.pos * TILE
+	var r := 0.42 * TILE
+	draw_circle(center, r, NPC_COLOR)                     # round = friendly
+	draw_arc(center, r, 0.0, TAU, 24, Color.WHITE, 1.5)
+	var font := ThemeDB.fallback_font
+	draw_string(font, center + Vector2(-r, -r - 6), n.name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, NPC_COLOR)
+	var marker := _npc_marker(n.id)
+	if not marker.is_empty():
+		# A gentle bob so quest givers catch the eye.
+		var bob := sin(Time.get_ticks_msec() / 250.0) * 2.0
+		draw_string(font, center + Vector2(-5, -r - 22 + bob), marker.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, marker.color)
 
 
 func _draw_loot(l: Dictionary) -> void:
@@ -455,15 +557,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				if invite_from != "":
 					_answer_invite(false)
 			KEY_ESCAPE:
-				target_id = ""
+				if talking_to != "":
+					_close_quest_dialog()
+				else:
+					target_id = ""
 
 
-## Left click priority: a monster (combat first), then a loot bag (pick it
-## up), then a player (select them for heals or a party invite).
+## Left click priority: a monster (combat first), then an NPC (talk), then a
+## loot bag (pick it up), then a player (select them for heals or a party invite).
 func _click(at: Vector2) -> void:
 	var monster := _closest(monsters, at)
 	if monster != "":
 		target_id = monster
+		return
+	var npc := _closest(npcs, at)
+	if npc != "":
+		_talk_to(npc)
 		return
 	for id in loot:
 		if loot[id].pos.distance_to(at) <= CLICK_RADIUS:
@@ -477,6 +586,15 @@ func _closest(store: Dictionary, at: Vector2) -> String:
 		if store[id].pos.distance_to(at) <= CLICK_RADIUS:
 			return id
 	return ""
+
+
+func _talk_to(npc_id: String) -> void:
+	var npc: Dictionary = npcs[npc_id]
+	if players.has(my_id) and players[my_id].pos.distance_to(npc.pos) > QUEST_RANGE:
+		hud.show_notice("Move closer to %s" % npc.name, Color.ORANGE)
+		return
+	talking_to = npc_id
+	hud.show_quest_dialog(npc_id, npc.name)
 
 
 func _invite_target() -> void:

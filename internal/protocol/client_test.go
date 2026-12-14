@@ -162,6 +162,21 @@ func TestDecodeClient_NewCommands_DecodeToTheirStructs(t *testing.T) {
 				t.Errorf("got %#v, want Unequip{weapon}", msg)
 			}
 		}},
+		{`{"type":"quest_accept","data":{"quest":"wolf_cull"}}`, func(t *testing.T, msg any) {
+			if m, ok := msg.(*QuestAccept); !ok || m.Quest != "wolf_cull" {
+				t.Errorf("got %#v, want QuestAccept{wolf_cull}", msg)
+			}
+		}},
+		{`{"type":"quest_complete","data":{"quest":"wolf_cull"}}`, func(t *testing.T, msg any) {
+			if m, ok := msg.(*QuestComplete); !ok || m.Quest != "wolf_cull" {
+				t.Errorf("got %#v, want QuestComplete{wolf_cull}", msg)
+			}
+		}},
+		{`{"type":"quest_abandon","data":{"quest":"wolf_cull"}}`, func(t *testing.T, msg any) {
+			if m, ok := msg.(*QuestAbandon); !ok || m.Quest != "wolf_cull" {
+				t.Errorf("got %#v, want QuestAbandon{wolf_cull}", msg)
+			}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.raw, func(t *testing.T) {

@@ -58,6 +58,8 @@ type Player struct {
 	equipment      map[ItemSlot]string // slot -> item ID
 	gearAttack     int                 // attack bonus from equipment, kept by recalcStats
 	party          *Party              // nil when not in a party, see party.go
+	quests         map[string][]int    // active quests: quest ID -> kill count per objective, see quests.go
+	questsDone     map[string]bool     // quests turned in
 }
 
 type Monster struct {
@@ -108,6 +110,8 @@ type World struct {
 	items      map[string]Item
 	loot       map[EntityID]*GroundLoot
 	invites    map[EntityID]invite // invitee -> pending party invite
+	npcs       map[EntityID]*NPC   // quest givers, see quests.go
+	quests     map[string]Quest    // quest definitions by ID
 	pcg        *rand.PCG           // seeded source for loot rolls (see Seed)
 	rng        *rand.Rand
 	tick       uint64
@@ -130,6 +134,8 @@ func New(grid *Grid, spawn Vec2) *World {
 		items:    make(map[string]Item),
 		loot:     make(map[EntityID]*GroundLoot),
 		invites:  make(map[EntityID]invite),
+		npcs:     make(map[EntityID]*NPC),
+		quests:   make(map[string]Quest),
 		pcg:      pcg,
 		rng:      rand.New(pcg),
 	}
@@ -170,6 +176,8 @@ func (w *World) JoinAs(id EntityID, name, classID string) (*Player, error) {
 		MaxMana:        class.BaseMana,
 		abilityReadyAt: make(map[string]float64),
 		equipment:      make(map[ItemSlot]string),
+		quests:         make(map[string][]int),
+		questsDone:     make(map[string]bool),
 		Level:          1,
 	}
 	w.nextColor++

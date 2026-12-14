@@ -53,16 +53,16 @@ Godot client: open `client/` in Godot 4.7 and press **F5** (or run with CLI flag
    - `cmd/server`: thin wiring layer (flags, content loading, HTTP server, graceful shutdown).
 
 5. **Data-Driven Game Content**
-   - Monsters (incl. loot tables and elite abilities), zone spawns, classes, class abilities (incl. status effects) and items live in `content/*.json`, not hardcoded in Go or Godot.
+   - Monsters (incl. loot tables and elite abilities), zone spawns and NPCs, classes, class abilities (incl. status effects), items and quests live in `content/*.json`, not hardcoded in Go or Godot.
    - Randomness (loot rolls) uses the World's own seeded PCG (`World.Seed`); never a global RNG. Default seed is fixed for tests; `cmd/server` seeds from the clock.
    - The server sends each player's class abilities in `welcome.abilities` so the client builds its action bar dynamically.
 
 6. **Event-Before-State Ordering**
    - On each tick in `(*Game).step()`, domain events (`DrainEvents()`) are broadcast **before** the `state` snapshot. This ensures clients see killing-blow `damage` events while the monster still exists locally before the next `state` removes it.
-   - `(*Game).deliver` routes events: most are broadcast, but player-private ones (`PartyInvited`, `PartyDeclined`, `PartyUpdate`, `ItemLooted`, `InventoryChanged`) go only to the concerned player. Several `InventoryChanged` for one player in one tick send a single `inventory` message.
+   - `(*Game).deliver` routes events: most are broadcast, but player-private ones (`PartyInvited`, `PartyDeclined`, `PartyUpdate`, `ItemLooted`, `InventoryChanged`, `QuestsChanged`, `QuestCompleted`) go only to the concerned player. Several `InventoryChanged` (or `QuestsChanged`) for one player in one tick send a single `inventory` (or `quests`) message (`onceSet`).
 
 7. **Client / HUD Separation**
-   - `client/main.gd` communicates with `client/hud.gd` only through public methods (`show_join`, `set_abilities`, `update_action_bar`, `set_mana`, `set_xp`, `set_effects`, `set_party`, `show_invite`, `set_inventory`, `toggle_inventory`, `show_notice`, etc.) and signals (`join_requested`, `ability_triggered`, `invite_answered`, `item_used`, `item_unequipped`, `party_leave_requested`). It never accesses HUD child nodes directly.
+   - `client/main.gd` communicates with `client/hud.gd` only through public methods (`show_join`, `set_abilities`, `update_action_bar`, `set_mana`, `set_xp`, `set_effects`, `set_party`, `show_invite`, `set_inventory`, `toggle_inventory`, `set_quests`, `show_quest_dialog`, `hide_quest_dialog`, `show_notice`, etc.) and signals (`join_requested`, `ability_triggered`, `invite_answered`, `item_used`, `item_unequipped`, `party_leave_requested`, `quest_accept_requested`, `quest_complete_requested`, `quest_abandon_requested`, `quest_dialog_closed`). It never accesses HUD child nodes directly.
    - Prefer building dynamic HUD widgets in `hud.gd` rather than hand-editing Godot 4.7 `.tscn` `unique_id` node trees.
    - Keep `mouse_filter = 2` (`MOUSE_FILTER_IGNORE`) on layout containers in `hud.tscn`/`hud.gd` so HUD wrappers do not block left-clicks on monsters. Keep `focus_mode = Control.FOCUS_NONE` on action-bar buttons so clicking them doesn't steal keyboard focus.
 
@@ -77,8 +77,9 @@ cmd/server/
 content/
   classes.json             Player classes (stats, per-level growth, abilities)
   monsters.json            Monster templates (HP, speed, bite stats, leash, XP, respawn)
-  items.json               Items (slot weapon/armor/trinket/consumable, stat bonuses, potion effects)
-  zone1.json               Monster spawn placements (monster key, x, y)
+  items.json               Items (slot weapon/armor/trinket/consumable/quest, stat bonuses, potion effects)
+  quests.json              Quests (giver NPC, prerequisite, minLevel, kill/collect objectives, XP + item rewards)
+  zone1.json               Monster spawn placements (monster key, x, y) and NPCs (id, name, x, y)
 
 internal/content/
   content.go               fs.FS JSON loader, validation, template -> world stats conversion
@@ -93,6 +94,8 @@ internal/world/
   party.go                 Parties: invite/accept/decline/leave, leader handoff, per-player PartyUpdate events
   items.go                 Items, loot tables & ground bags, bag/equipment, UseItem/Unequip, recalcStats, seeded RNG
   monster_abilities.go     Elite monster abilities: howl (pull idle pack) and charge (dash + hit + effect)
+  quests.go                NPCs, quests: derived status (locked/available/active/ready/done), AcceptQuest,
+                           CompleteQuest, AbandonQuest, kill credit (creditKill), collect progress from the bag, QuestLog
   monster_ai.go            3-state AI (idle/chasing/returning), biting, leashing, player death/respawn
   threat.go                Per-monster threat table (damage + heal threat, 110% switch rule, evade)
   path.go                  Grid.FindPath: deterministic 8-dir A* (octile heuristic, no corner cutting, node cap)
@@ -104,7 +107,8 @@ internal/world/
   *_test.go                Unit tests per subsystem (world, class, ability, monster_ai, progression, events, spawn)
 
 internal/protocol/
-  client.go                C->S Envelope decoder & type registry (join, input, attack, cast, party_*, pickup, use_item, unequip)
+  client.go                C->S Envelope decoder & type registry (join, input, attack, cast, party_*, pickup, use_item,
+                           unequip, quest_accept, quest_complete, quest_abandon)
   server.go                S->C flat JSON structs & stable error reason constants
   client_test.go           Envelope decoding tests
 
@@ -120,10 +124,12 @@ client/
   project.godot            Godot 4.7 project config (1280x720, main_scene = main.tscn)
   main.tscn / main.gd      WS client, CLI arg support, entity lerp, _draw() world/entities/HP/effects/floaters,
                            status visuals (slow tint, shield bubble, burn ember, stun stars), elites, loot bags,
-                           click: monster > loot bag (pickup) > player; keys: 1-9, I (bag), P (invite), Y/N, Esc
+                           NPCs with !/? quest markers, quest notices (diff of the quest log),
+                           click: monster > NPC (talk) > loot bag (pickup) > player; keys: 1-9, I (bag), P (invite), Y/N, Esc
   hud.tscn / hud.gd        Startup class picker overlay, status label, active-effects line, WoW-style action bar
                            (CD & OOM states, Bag button), mana/XP bars, notices, party frame, invite prompt,
-                           inventory panel (equipped slots + 16-slot bag with tooltips)
+                           inventory panel (equipped slots + 16-slot bag with tooltips), quest tracker (top right),
+                           NPC quest dialog (accept / complete)
 ```
 
 ---
@@ -170,6 +176,7 @@ Executed at `tickRate` Hz (default `20` Hz, `dt = 0.05s`):
 - **Parties & Ally Heals (`party.go`):** Up to 5 players. Invite (`P` on a selected player), accept/decline (`Y`/`N` or prompt), leave (button). Leader handoff on leave, disband at 1 member, invites expire after 60s. Kill XP goes to attackers plus party members within 30 tiles. Heals with `range > 0` can target any player in range (Arcane Mend: 6 tiles); `range 0` heals are self-only. Healing a player adds healer threat on monsters fighting that player.
 - **Loot & Inventory (`items.go`):** Monsters roll `loot` tables on death; bags lie on the ground 60s; click a bag within 1.5 tiles to pick it up. 16-slot bag + weapon/armor/trinket slots; equipping swaps with the current item; gear adds attack (basic attacks + damaging abilities), max HP and max mana (`recalcStats` is the single source of truth, also used by level-ups). Potions restore HP/mana (healing potion refused at full HP). Classes have `startingItems`.
 - **Elite Monsters (`monster_abilities.go`):** `elite` monsters are drawn bigger with a gold border. Abilities run in content order before moving/biting: `howl` pulls idle monsters within range onto the target, `charge` dashes to a target between `minRange` and `range` in line of sight, hits and applies an effect (Alpha Wolf: 1s stun). Cooldowns reset on evade/respawn.
+- **Quests & NPCs (`quests.go`):** NPCs (from `zone1.json`) offer quests from `quests.json`. A player stores only active quests (kill counters per objective) and done quests; the status (`locked`/`available`/`active`/`ready`/`done`) is **derived** each time. `kill` objectives count kills credited like XP (attackers + party members within 30 tiles, via `rewardKill` → `creditKill`); `collect` objectives are derived from the bag (equipped items don't count) and their items are taken on turn-in. Accept/turn-in require standing within `QuestRange` (3 tiles) of the giver. `CompleteQuest` validates everything (incl. bag space for rewards) before changing anything. Quest chains via `requires`, gating via `minLevel` (a level-up refreshes the log). `AbandonQuest` works anywhere: kill progress is lost, collected items stay, the quest becomes available again. `quest` slot items can't be used. Client: `!`/`?` markers over NPCs, dialog with Accept/Complete/Abandon, tracker with live progress and Abandon (confirmation popup), notices from diffing the quest log.
 - **Easy Class Selection:** Startup in-game class picker overlay (optional name + 1-click Warrior/Mage, works with Godot Multiple Instances), plus optional CLI args `--class=` / `--name=` and Inspector defaults.
 
 ---
@@ -191,12 +198,17 @@ Units are **tiles** (`1 tile = 32 px` on the client).
 | `pickup` | `loot` (ground bag ID, e.g. `"l3"`) | Must be within 1.5 tiles. |
 | `use_item` | `index` (bag index) | Drink a consumable or equip gear. |
 | `unequip` | `slot` (`weapon`/`armor`/`trinket`) | Move equipped item to the bag. |
+| `quest_accept` | `quest` (quest ID) | Must be within 3 tiles of the giver NPC. |
+| `quest_complete` | `quest` (quest ID) | Turn in a `ready` quest near its giver. |
+| `quest_abandon` | `quest` (quest ID) | Drop an active/ready quest, anywhere. Kill progress lost, items kept. |
 
 ### Server → Client (Flat JSON Objects)
 
 | Type | Key Fields | Delivery |
 |---|---|---|
-| `welcome` | `id`, `tickRate`, `map: {width, height, walls}`, `abilities: [{id, name, kind, manaCost, cooldown, range, power, effect?: {kind, duration, magnitude}}]` | Joining client only |
+| `welcome` | `id`, `tickRate`, `map: {width, height, walls}`, `abilities: [{id, name, kind, manaCost, cooldown, range, power, effect?: {kind, duration, magnitude}}]`, `npcs?: [{id, name, x, y}]` | Joining client only |
+| `quests` | `quests: [{id, name, description, giver, status (available/active/ready), objectives: [{kind, target, name, count, progress}], rewardXp, rewardItems?: [item]}]` | Owner only (on join and on change) |
+| `quest_completed` | `quest`, `name`, `xp` | Owner only |
 | `inventory` | `bag: [item]`, `equipment: {slot: item}`, `bagSize`; item = `{id, name, slot, attack?, bonusHp?, bonusMana?, heal?, restoreMana?}` | Owner only (on join and on change) |
 | `state` | `tick`, `players: [{id, name, color, class, x, y, hp, maxHp, mana, maxMana, level, xp, xpNext, cooldowns?, effects?}]`, `monsters: [{id, kind, name, x, y, hp, maxHp, target?, effects?, elite?}]`, `loot: [{id, item, name, x, y}]`; effect = `{id, kind, remaining}` | Broadcast every tick |
 | `player_joined` | `id`, `name` | Broadcast to others |
@@ -211,7 +223,7 @@ Units are **tiles** (`1 tile = 32 px` on the client).
 | `party_declined` | `id`, `name` | Inviter only |
 | `party` | `leader?`, `members: [ids]` (empty = no party) | Each affected player |
 | `item_looted` | `item`, `name` | Looter only |
-| `action_failed` | `action` (the C→S type), `reason` (`out_of_range`, `cooldown`, `invalid_target`, `not_enough_mana`, `unknown_ability`, `full_health`, `stunned`, `already_in_party`, `party_full`, `no_invite`, `not_in_party`, `bag_full`, `invalid_item`, `unknown`) | Actor only |
+| `action_failed` | `action` (the C→S type), `reason` (`out_of_range`, `cooldown`, `invalid_target`, `not_enough_mana`, `unknown_ability`, `full_health`, `stunned`, `already_in_party`, `party_full`, `no_invite`, `not_in_party`, `bag_full`, `invalid_item`, `quest_unavailable`, `quest_not_ready`, `unknown`) | Actor only |
 
 ---
 
@@ -223,12 +235,13 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
   - Required: `baseHp > 0`; `hpPerLevel >= 0`, `baseMana >= 0`, `manaPerLevel >= 0`, `manaRegen >= 0`.
   - Optional `abilities[]`: unique non-empty `id` per class, non-empty `name`, `kind` in `{"damage", "aoe", "heal", "buff"}`, `manaCost >= 0`, `cooldown >= 0`, `power > 0` (except `buff`), `range > 0` for `damage`/`aoe` (`range >= 0` for `heal`, 0 = self only). Optional `effect: {kind, duration > 0, magnitude}` (`slow`/`shield`: magnitude in (0,1]; `dot`: damage per tick >= 1; `stun`); `buff` requires one.
   - Optional `startingItems[]`: item IDs that must exist in `items.json`.
-- **`items.json`**: `map[itemID]ItemTemplate` — `name`, `slot` in `{weapon, armor, trinket, consumable}`, optional `attack`, `bonusHp`, `bonusMana` (gear) or `heal`, `restoreMana` (consumables only; a consumable needs at least one).
+- **`items.json`**: `map[itemID]ItemTemplate` — `name`, `slot` in `{weapon, armor, trinket, consumable, quest}`, optional `attack`, `bonusHp`, `bonusMana` (gear) or `heal`, `restoreMana` (consumables only; a consumable needs at least one). `quest` items have no stats.
+- **`quests.json`**: `map[questID]QuestTemplate` — `name`, `giver` (NPC id in `zone1.json`), `description`, optional `requires` (quest id; chains must not loop), `minLevel >= 0`, `objectives: [{kind: "kill"|"collect", target: monster kind | item id, count >= 1}]` (at least one), `rewards: {xp >= 0, items?: [item ids]}`.
 - **`monsters.json`**: `map[kind]MonsterTemplate`
   - Required: `maxHp > 0`, `speed > 0`. Fields: `name`, `maxHp`, `speed`, `biteDamage`, `biteRange`, `biteCooldown`, `leashRadius`, `xp`, `respawnDelay`.
   - Optional: `elite` (bool), `loot: [{item, chance in (0,1]}]`, `abilities: [{id, name, kind: "howl"|"charge", cooldown >= 0, range > 0, minRange (charge, < range), power (charge), effect?}]`.
-- **`zone1.json`**: `{ "spawns": [{ "monster": "<key in monsters.json>", "x": float, "y": float }] }`
-  - Every `monster` key must exist in `monsters.json`.
+- **`zone1.json`**: `{ "spawns": [{ "monster": "<key in monsters.json>", "x": float, "y": float }], "npcs": [{ "id", "name", "x", "y" }] }`
+  - Every `monster` key must exist in `monsters.json`; NPC ids must be unique and non-empty.
 
 ---
 
@@ -272,4 +285,4 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
 - **Planned next steps:**
   1. Headless Go bot client (`cmd/bot`) playing scripted scenarios over the real WebSocket protocol for end-to-end / load testing.
   2. Replace `DefaultZone()` with a real map pipeline (e.g., LDtk JSON) shared between server and Godot client.
-  3. Taunt ability (threat), loot ownership, vendors/gold, quests, persistence.
+  3. See `BACKLOG.md` for the living list of next features.

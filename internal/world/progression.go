@@ -66,6 +66,7 @@ func (w *World) rewardKill(m *Monster) {
 	slices.Sort(ids)
 	for _, id := range ids {
 		w.gainXP(eligible[id], m.stats.XP)
+		w.creditKill(eligible[id], m.Kind) // same credit rule for quests, see quests.go
 	}
 	clear(m.attackers)
 }
@@ -78,5 +79,7 @@ func (w *World) gainXP(p *Player, amount int) {
 		p.HP = p.MaxHP   // a level up heals you, like in WoW
 		p.Mana = float64(p.MaxMana)
 		w.events = append(w.events, LeveledUp{Player: p.ID, Level: p.Level})
+		// A new level can unlock quests (minLevel): refresh the quest log.
+		w.events = append(w.events, QuestsChanged{Player: p.ID})
 	}
 }

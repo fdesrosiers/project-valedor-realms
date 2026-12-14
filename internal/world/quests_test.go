@@ -393,3 +393,82 @@ func TestNPCs_SortedByID(t *testing.T) {
 		t.Errorf("npcs = %+v, want aaron then elder", npcs)
 	}
 }
+
+func TestAbandonQuest_Active_BecomesAvailableAndProgressIsLost(t *testing.T) {
+	// Arrange: one wolf killed, then the player walks far from the Elder
+	w := newQuestWorld(t)
+	w.AcceptQuest("p1", "cull")
+	killMonsters(t, w, "p1", "wolf", 1)
+	w.players["p1"].Pos = Vec2{20.5, 1.5}
+	w.DrainEvents()
+
+	// Act: abandoning works anywhere
+	err := w.AbandonQuest("p1", "cull")
+
+	// Assert
+	if err != nil {
+		t.Fatalf("abandon: %v", err)
+	}
+	if q, _ := logEntry(w, "p1", "cull"); q.Status != QuestAvailable {
+		t.Errorf("cull = %+v, want available again", q)
+	}
+	if !slices.Contains(w.DrainEvents(), any(QuestsChanged{Player: "p1"})) {
+		t.Error("want a QuestsChanged event")
+	}
+
+	// Act: walk back and accept again
+	w.players["p1"].Pos = Vec2{1.5, 1.5}
+	w.AcceptQuest("p1", "cull")
+
+	// Assert: the old kill is forgotten
+	if q, _ := logEntry(w, "p1", "cull"); q.Objectives[0].Progress != 0 {
+		t.Errorf("progress = %d, want 0 after re-accepting", q.Objectives[0].Progress)
+	}
+}
+
+func TestAbandonQuest_CollectQuest_KeepsItemsInBag(t *testing.T) {
+	// Arrange
+	w := newQuestWorld(t)
+	finishCull(t, w, "p1")
+	w.AcceptQuest("p1", "pelts")
+	w.GiveItem("p1", "wolf_pelt")
+
+	// Act
+	w.AbandonQuest("p1", "pelts")
+
+	// Assert
+	if n := w.players["p1"].countItem("wolf_pelt"); n != 1 {
+		t.Errorf("pelts = %d, want 1 (kept)", n)
+	}
+}
+
+func TestAbandonQuest_NotActive_Fails(t *testing.T) {
+	cases := []struct {
+		name    string
+		arrange func(t *testing.T, w *World)
+		quest   string
+	}{
+		{"never accepted", func(t *testing.T, w *World) {}, "cull"},
+		{"unknown quest", func(t *testing.T, w *World) {}, "dragon"},
+		{"already done", finishCullFor("p1"), "cull"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			w := newQuestWorld(t)
+			tc.arrange(t, w)
+
+			// Act
+			err := w.AbandonQuest("p1", tc.quest)
+
+			// Assert
+			if !errors.Is(err, ErrQuestUnavailable) {
+				t.Errorf("err = %v, want ErrQuestUnavailable", err)
+			}
+		})
+	}
+}
+
+func finishCullFor(player EntityID) func(t *testing.T, w *World) {
+	return func(t *testing.T, w *World) { finishCull(t, w, player) }
+}

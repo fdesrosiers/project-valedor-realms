@@ -31,7 +31,17 @@ const validItems = `{
   "sword":  {"name": "Rusty Sword", "slot": "weapon", "attack": 3}
 }`
 
-const validZone = `{"spawns": [{"monster": "wolf", "x": 36.5, "y": 32.5}]}`
+const validZone = `{"spawns": [{"monster": "wolf", "x": 36.5, "y": 32.5}],
+  "npcs": [{"id": "elder", "name": "Elder Maren", "x": 30.5, "y": 30.5}]}`
+
+const validQuests = `{
+  "cull": {"name": "Thinning the Pack", "giver": "elder", "description": "Slay wolves.",
+           "objectives": [{"kind": "kill", "target": "wolf", "count": 5}],
+           "rewards": {"xp": 100, "items": ["potion"]}},
+  "loot": {"name": "Sword Hunt", "giver": "elder", "requires": "cull", "minLevel": 2,
+           "objectives": [{"kind": "collect", "target": "sword", "count": 1}],
+           "rewards": {"xp": 50}}
+}`
 
 func validFiles() fstest.MapFS {
 	return fstest.MapFS{
@@ -39,6 +49,7 @@ func validFiles() fstest.MapFS {
 		"classes.json":  {Data: []byte(validClasses)},
 		"items.json":    {Data: []byte(validItems)},
 		"zone1.json":    {Data: []byte(validZone)},
+		"quests.json":   {Data: []byte(validQuests)},
 	}
 }
 
@@ -325,5 +336,80 @@ func TestLoad_InvalidNewContent_ReturnsError(t *testing.T) {
 				t.Errorf("err = %v, want an error mentioning %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestQuest_ConvertsTemplateWithDisplayNames(t *testing.T) {
+	// Arrange
+	c, err := Load(validFiles())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+
+	// Act
+	cull, loot := c.Quest("cull"), c.Quest("loot")
+
+	// Assert
+	if cull.Giver != "elder" || cull.RewardXP != 100 || len(cull.RewardItems) != 1 || cull.Objectives[0].Name != "Wolf" {
+		t.Errorf("cull = %+v", cull)
+	}
+	if loot.Requires != "cull" || loot.MinLevel != 2 || loot.Objectives[0].Name != "Rusty Sword" {
+		t.Errorf("loot = %+v", loot)
+	}
+	if len(c.Zone.NPCs) != 1 || c.Zone.NPCs[0].Name != "Elder Maren" {
+		t.Errorf("npcs = %+v", c.Zone.NPCs)
+	}
+}
+
+func TestLoad_InvalidQuest_ReturnsError(t *testing.T) {
+	const kill = `"objectives": [{"kind": "kill", "target": "wolf", "count": 1}]`
+	cases := []struct {
+		name string
+		json string
+		want string
+	}{
+		{"unknown giver", `{"q": {"name": "Q", "giver": "nobody", ` + kill + `}}`, "unknown giver"},
+		{"unknown monster", `{"q": {"name": "Q", "giver": "elder", "objectives": [{"kind": "kill", "target": "dragon", "count": 1}]}}`, "unknown monster"},
+		{"unknown item", `{"q": {"name": "Q", "giver": "elder", "objectives": [{"kind": "collect", "target": "grail", "count": 1}]}}`, "unknown item"},
+		{"unknown objective kind", `{"q": {"name": "Q", "giver": "elder", "objectives": [{"kind": "escort", "target": "wolf", "count": 1}]}}`, "unknown kind"},
+		{"zero count", `{"q": {"name": "Q", "giver": "elder", "objectives": [{"kind": "kill", "target": "wolf", "count": 0}]}}`, "count"},
+		{"no objective", `{"q": {"name": "Q", "giver": "elder"}}`, "at least one objective"},
+		{"unknown reward", `{"q": {"name": "Q", "giver": "elder", ` + kill + `, "rewards": {"items": ["grail"]}}}`, "reward item"},
+		{"unknown prerequisite", `{"q": {"name": "Q", "giver": "elder", "requires": "ghost", ` + kill + `}}`, "unknown quest"},
+		{"prerequisite cycle", `{
+			"a": {"name": "A", "giver": "elder", "requires": "b", ` + kill + `},
+			"b": {"name": "B", "giver": "elder", "requires": "a", ` + kill + `}}`, "loops"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			fsys := validFiles()
+			fsys["quests.json"] = &fstest.MapFile{Data: []byte(tc.json)}
+
+			// Act
+			_, err := Load(fsys)
+
+			// Assert
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want an error mentioning %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoad_QuestItemWithStats_ReturnsError(t *testing.T) {
+	// Arrange
+	fsys := validFiles()
+	fsys["items.json"] = &fstest.MapFile{Data: []byte(`{
+		"potion": {"name": "Potion", "slot": "consumable", "heal": 40},
+		"sword":  {"name": "Sword", "slot": "weapon", "attack": 3},
+		"pelt":   {"name": "Pelt", "slot": "quest", "bonusHp": 5}}`)}
+
+	// Act
+	_, err := Load(fsys)
+
+	// Assert
+	if err == nil || !strings.Contains(err.Error(), "no stats") {
+		t.Errorf("err = %v, want an error about quest items having no stats", err)
 	}
 }

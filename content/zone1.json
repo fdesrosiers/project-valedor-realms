@@ -9,5 +9,8 @@
     { "monster": "alpha_wolf", "x": 50.5, "y": 50.5 },
     { "monster": "wolf", "x": 46.5, "y": 52.5 },
     { "monster": "wolf", "x": 53.5, "y": 46.5 }
+  ],
+  "npcs": [
+    { "id": "elder", "name": "Elder Maren", "x": 30.5, "y": 30.5 }
   ]
 }

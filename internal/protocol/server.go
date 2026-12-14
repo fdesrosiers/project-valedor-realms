@@ -42,6 +42,13 @@ const (
 	TypeInventory      = "inventory"
 	TypeItemLooted     = "item_looted"
 	TypeMonsterAbility = "monster_ability"
+
+	// Quests.
+	TypeQuestAccept    = "quest_accept"   // C->S
+	TypeQuestComplete  = "quest_complete" // C->S
+	TypeQuestAbandon   = "quest_abandon"  // C->S
+	TypeQuests         = "quests"         // S->C: the player's quest log
+	TypeQuestCompleted = "quest_completed"
 )
 
 type AbilityInfo struct {
@@ -75,6 +82,16 @@ type Welcome struct {
 	TickRate  int           `json:"tickRate"`
 	Map       MapInfo       `json:"map"`
 	Abilities []AbilityInfo `json:"abilities,omitempty"`
+	NPCs      []NPCInfo     `json:"npcs,omitempty"`
+}
+
+// NPCInfo is a static, friendly character (quest giver). NPCs never move, so
+// they are sent once in welcome instead of in every state snapshot.
+type NPCInfo struct {
+	ID   string  `json:"id"`
+	Name string  `json:"name"`
+	X    float64 `json:"x"`
+	Y    float64 `json:"y"`
 }
 
 type PlayerEvent struct {
@@ -180,20 +197,22 @@ type LevelUp struct {
 }
 
 const (
-	ReasonOutOfRange     = "out_of_range"
-	ReasonCooldown       = "cooldown"
-	ReasonInvalidTarget  = "invalid_target"
-	ReasonNotEnoughMana  = "not_enough_mana"
-	ReasonUnknownAbility = "unknown_ability"
-	ReasonFullHealth     = "full_health"
-	ReasonStunned        = "stunned"
-	ReasonAlreadyInParty = "already_in_party"
-	ReasonPartyFull      = "party_full"
-	ReasonNoInvite       = "no_invite"
-	ReasonNotInParty     = "not_in_party"
-	ReasonBagFull        = "bag_full"
-	ReasonInvalidItem    = "invalid_item"
-	ReasonUnknown        = "unknown"
+	ReasonOutOfRange       = "out_of_range"
+	ReasonCooldown         = "cooldown"
+	ReasonInvalidTarget    = "invalid_target"
+	ReasonNotEnoughMana    = "not_enough_mana"
+	ReasonUnknownAbility   = "unknown_ability"
+	ReasonFullHealth       = "full_health"
+	ReasonStunned          = "stunned"
+	ReasonAlreadyInParty   = "already_in_party"
+	ReasonPartyFull        = "party_full"
+	ReasonNoInvite         = "no_invite"
+	ReasonNotInParty       = "not_in_party"
+	ReasonBagFull          = "bag_full"
+	ReasonInvalidItem      = "invalid_item"
+	ReasonQuestUnavailable = "quest_unavailable"
+	ReasonQuestNotReady    = "quest_not_ready"
+	ReasonUnknown          = "unknown"
 )
 
 // EffectApplied is broadcast when a buff or debuff lands on someone.
@@ -268,4 +287,40 @@ type MonsterAbility struct {
 	X       float64 `json:"x"`
 	Y       float64 `json:"y"`
 	Range   float64 `json:"range,omitempty"`
+}
+
+// ObjectiveInfo is one quest objective and the player's progress on it.
+type ObjectiveInfo struct {
+	Kind     string `json:"kind"`   // "kill" or "collect"
+	Target   string `json:"target"` // monster kind or item ID
+	Name     string `json:"name"`   // display name: "Wolf", "Wolf Pelt"
+	Count    int    `json:"count"`
+	Progress int    `json:"progress"`
+}
+
+// QuestInfo is one entry of a player's quest log.
+type QuestInfo struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Giver       string          `json:"giver"`  // NPC ID
+	Status      string          `json:"status"` // "available", "active" or "ready"
+	Objectives  []ObjectiveInfo `json:"objectives"`
+	RewardXP    int             `json:"rewardXp"`
+	RewardItems []ItemInfo      `json:"rewardItems,omitempty"`
+}
+
+// Quests is sent to a player with their whole quest log (on join and on
+// change), like Inventory: the client replaces what it shows.
+type Quests struct {
+	Type   string      `json:"type"`
+	Quests []QuestInfo `json:"quests"`
+}
+
+// QuestCompleted is sent to the player who turned in a quest.
+type QuestCompleted struct {
+	Type  string `json:"type"`
+	Quest string `json:"quest"`
+	Name  string `json:"name"`
+	XP    int    `json:"xp"`
 }

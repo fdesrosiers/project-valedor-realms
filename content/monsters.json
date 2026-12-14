@@ -11,6 +11,10 @@
     "respawnDelay": 10.0,
     "loot": [
       {
+        "item": "wolf_pelt",
+        "chance": 0.5
+      },
+      {
         "item": "minor_healing_potion",
         "chance": 0.25
       },

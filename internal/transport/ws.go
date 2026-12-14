@@ -106,6 +106,12 @@ func Handler(g *game.Game) http.HandlerFunc {
 				g.UseItem(id, m.Index)
 			case *protocol.Unequip:
 				g.Unequip(id, m.Slot)
+			case *protocol.QuestAccept:
+				g.QuestAccept(id, m.Quest)
+			case *protocol.QuestComplete:
+				g.QuestComplete(id, m.Quest)
+			case *protocol.QuestAbandon:
+				g.QuestAbandon(id, m.Quest)
 			default:
 				log.Printf("%s: unexpected message %T", id, m)
 			}

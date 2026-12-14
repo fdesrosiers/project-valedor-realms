@@ -679,3 +679,134 @@ func TestStep_StateIncludesLootAndEffects(t *testing.T) {
 		t.Errorf("got %d effect_applied messages, want 1", n)
 	}
 }
+
+// newQuestGame: the Elder next to spawn, offering a one-wolf quest.
+func newQuestGame(t *testing.T) *Game {
+	t.Helper()
+	g := newTestGame(t)
+	g.world.AddItem(world.Item{ID: "potion", Name: "Potion", Slot: world.SlotConsumable, Heal: 40})
+	g.world.AddNPC(world.NPC{ID: "elder", Name: "Elder", Pos: world.Vec2{X: 2.5, Y: 1.5}})
+	g.world.AddQuest(world.Quest{
+		ID: "cull", Name: "Thinning the Pack", Giver: "elder",
+		Objectives:  []world.Objective{{Kind: world.ObjectiveKill, Target: "wolf", Name: "Wolf", Count: 1}},
+		RewardXP:    world.KillXP,
+		RewardItems: []string{"potion"},
+	})
+	return g
+}
+
+func TestJoin_SendsNPCsAndQuestLog(t *testing.T) {
+	// Arrange
+	g := newQuestGame(t)
+	client := &fakeSender{}
+
+	// Act
+	join(g, "Papa", client)
+
+	// Assert
+	welcome := onlyWelcome(t, client)
+	if len(welcome.NPCs) != 1 || welcome.NPCs[0].ID != "elder" || welcome.NPCs[0].X != 2.5 {
+		t.Errorf("npcs = %+v, want the Elder at x 2.5", welcome.NPCs)
+	}
+	logs := messagesOf[protocol.Quests](t, client, protocol.TypeQuests)
+	if len(logs) != 1 || len(logs[0].Quests) != 1 || logs[0].Quests[0].Status != "available" {
+		t.Fatalf("quest logs = %+v, want one with cull available", logs)
+	}
+	q := logs[0].Quests[0]
+	if q.Giver != "elder" || len(q.Objectives) != 1 || q.Objectives[0].Name != "Wolf" || len(q.RewardItems) != 1 {
+		t.Errorf("quest = %+v, want giver, objective and reward filled", q)
+	}
+}
+
+func TestQuestAccept_SendsQuestLogOnlyToThatPlayer(t *testing.T) {
+	// Arrange
+	g := newQuestGame(t)
+	papaClient, otherClient := &fakeSender{}, &fakeSender{}
+	papa := join(g, "Papa", papaClient)
+	join(g, "Fiston", otherClient)
+	otherBefore := len(messagesOf[protocol.Quests](t, otherClient, protocol.TypeQuests))
+
+	// Act
+	g.handle(actionCmd{id: papa, action: protocol.TypeQuestAccept,
+		do: func(w *world.World) error { return w.AcceptQuest(papa, "cull") }})
+	g.step()
+
+	// Assert
+	logs := messagesOf[protocol.Quests](t, papaClient, protocol.TypeQuests)
+	if last := logs[len(logs)-1]; last.Quests[0].Status != "active" {
+		t.Errorf("papa's last quest log = %+v, want cull active", last)
+	}
+	if n := len(messagesOf[protocol.Quests](t, otherClient, protocol.TypeQuests)); n != otherBefore {
+		t.Errorf("other player got %d new quest logs, want 0", n-otherBefore)
+	}
+}
+
+func TestQuestComplete_SendsCompletionAndOneQuestLogPerTick(t *testing.T) {
+	// Arrange: quest accepted, its wolf killed
+	g := newQuestGame(t)
+	client := &fakeSender{}
+	papa := join(g, "Papa", client)
+	g.world.AcceptQuest(papa, "cull")
+	wolf := g.world.SpawnMonster("wolf", "Wolf", world.Vec2{X: 2.5, Y: 1.5}, 1)
+	g.world.Attack(papa, wolf)
+	g.step()
+	client.msgs = nil
+
+	// Act: turning in records several QuestsChanged (turn-in, level up...)
+	g.handle(actionCmd{id: papa, action: protocol.TypeQuestComplete,
+		do: func(w *world.World) error { return w.CompleteQuest(papa, "cull") }})
+	g.step()
+
+	// Assert
+	done := messagesOf[protocol.QuestCompleted](t, client, protocol.TypeQuestCompleted)
+	if len(done) != 1 || done[0].Quest != "cull" || done[0].XP != world.KillXP {
+		t.Errorf("quest_completed = %+v, want one for cull", done)
+	}
+	logs := messagesOf[protocol.Quests](t, client, protocol.TypeQuests)
+	if len(logs) != 1 || len(logs[0].Quests) != 0 {
+		t.Errorf("quest logs = %+v, want exactly one, empty (quest done)", logs)
+	}
+	if n := len(messagesOf[protocol.Inventory](t, client, protocol.TypeInventory)); n != 1 {
+		t.Errorf("got %d inventory messages, want 1 (reward potion)", n)
+	}
+}
+
+func TestQuestComplete_NotReady_SendsReasonToActor(t *testing.T) {
+	// Arrange
+	g := newQuestGame(t)
+	client := &fakeSender{}
+	papa := join(g, "Papa", client)
+	g.world.AcceptQuest(papa, "cull")
+
+	// Act
+	g.handle(actionCmd{id: papa, action: protocol.TypeQuestComplete,
+		do: func(w *world.World) error { return w.CompleteQuest(papa, "cull") }})
+
+	// Assert
+	var failed protocol.ActionFailed
+	client.last(t, &failed)
+	if failed.Action != protocol.TypeQuestComplete || failed.Reason != protocol.ReasonQuestNotReady {
+		t.Errorf("got %+v, want quest_complete / quest_not_ready", failed)
+	}
+}
+
+func TestQuestAbandon_SendsQuestLogWithQuestAvailableAgain(t *testing.T) {
+	// Arrange
+	g := newQuestGame(t)
+	client := &fakeSender{}
+	papa := join(g, "Papa", client)
+	g.world.AcceptQuest(papa, "cull")
+	g.step()
+	client.msgs = nil
+
+	// Act
+	g.handle(actionCmd{id: papa, action: protocol.TypeQuestAbandon,
+		do: func(w *world.World) error { return w.AbandonQuest(papa, "cull") }})
+	g.step()
+
+	// Assert
+	logs := messagesOf[protocol.Quests](t, client, protocol.TypeQuests)
+	if len(logs) != 1 || len(logs[0].Quests) != 1 || logs[0].Quests[0].Status != "available" {
+		t.Errorf("quest logs = %+v, want one with cull available", logs)
+	}
+}

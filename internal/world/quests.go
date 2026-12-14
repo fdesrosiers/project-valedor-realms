@@ -12,6 +12,8 @@ package world
 //	            v                                  give XP + reward items
 //	          done (never offered again)
 //
+//	active or ready ──AbandonQuest (anywhere)──> available again (progress lost)
+//
 // Two design choices worth noticing:
 //
 //  1. The status is COMPUTED, never stored. A player only stores which quests
@@ -208,6 +210,27 @@ func (w *World) CompleteQuest(playerID EntityID, questID string) error {
 	w.events = append(w.events, QuestsChanged{Player: p.ID})
 	// XP last, so a "level up" notice comes after the "quest complete" one.
 	w.gainXP(p, q.RewardXP)
+	return nil
+}
+
+// AbandonQuest drops an active (or ready) quest. It works anywhere, no need
+// to walk back to the giver. Kill progress is lost, but collected items stay
+// in the bag: they are the player's, and they count again on re-accept.
+//
+// There is nothing else to clean up, and that is the payoff of deriving the
+// status (see the top of this file): deleting the one stored entry is enough
+// for questStatus to answer "available" again, since the prerequisite and
+// level checks still pass.
+func (w *World) AbandonQuest(playerID EntityID, questID string) error {
+	p, ok := w.players[playerID]
+	if !ok {
+		return ErrAttackerNotFound
+	}
+	if _, active := p.quests[questID]; !active {
+		return ErrQuestUnavailable // unknown, never accepted, or already done
+	}
+	delete(p.quests, questID)
+	w.events = append(w.events, QuestsChanged{Player: p.ID})
 	return nil
 }
 

@@ -60,7 +60,7 @@ Status legend: 🟢 in progress · ⚪ todo · ✅ done
 ---
 
 ## Quest follow-ups (small, pick any)
-- ⚪ Abandon a quest (button in the tracker / dialog)
+- ✅ Abandon a quest (button in the tracker / dialog, with confirmation)
 - ⚪ Quest-only drops: wolf pelts drop only for players on the pelt quest
 - ⚪ More objective kinds: `reach` a place, `talk` to another NPC, `level`
 - ⚪ A second NPC and a longer chain (turn in to a different NPC than the giver)

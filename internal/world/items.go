@@ -29,6 +29,7 @@ const (
 	SlotArmor      ItemSlot = "armor"
 	SlotTrinket    ItemSlot = "trinket"
 	SlotConsumable ItemSlot = "consumable"
+	SlotQuest      ItemSlot = "quest" // quest items: carried and handed in, never used
 )
 
 const (
@@ -108,7 +109,7 @@ func (w *World) GiveItem(id EntityID, itemID string) error {
 		return ErrBagFull
 	}
 	p.bag = append(p.bag, itemID)
-	w.events = append(w.events, InventoryChanged{Player: id})
+	w.inventoryChanged(p)
 	return nil
 }
 
@@ -155,9 +156,8 @@ func (w *World) PickUp(playerID, lootID EntityID) error {
 	}
 	delete(w.loot, lootID)
 	p.bag = append(p.bag, l.Item)
-	w.events = append(w.events,
-		ItemLooted{Player: p.ID, Item: l.Item, Name: w.items[l.Item].Name},
-		InventoryChanged{Player: p.ID})
+	w.events = append(w.events, ItemLooted{Player: p.ID, Item: l.Item, Name: w.items[l.Item].Name})
+	w.inventoryChanged(p)
 	return nil
 }
 
@@ -172,6 +172,9 @@ func (w *World) UseItem(playerID EntityID, index int) error {
 		return ErrInvalidItem
 	}
 	it := w.items[p.bag[index]]
+	if it.Slot == SlotQuest {
+		return ErrInvalidItem // quest items are handed in, not used
+	}
 
 	if it.Slot == SlotConsumable {
 		if it.Heal > 0 && it.RestoreMana == 0 && p.HP >= p.MaxHP {
@@ -184,7 +187,7 @@ func (w *World) UseItem(playerID EntityID, index int) error {
 		if healed > 0 {
 			w.events = append(w.events, Healed{Source: p.ID, Target: p.ID, Amount: healed})
 		}
-		w.events = append(w.events, InventoryChanged{Player: p.ID})
+		w.inventoryChanged(p)
 		return nil
 	}
 
@@ -196,7 +199,7 @@ func (w *World) UseItem(playerID EntityID, index int) error {
 	}
 	p.equipment[it.Slot] = it.ID
 	w.recalcStats(p)
-	w.events = append(w.events, InventoryChanged{Player: p.ID})
+	w.inventoryChanged(p)
 	return nil
 }
 
@@ -216,7 +219,7 @@ func (w *World) Unequip(playerID EntityID, slot ItemSlot) error {
 	delete(p.equipment, slot)
 	p.bag = append(p.bag, itemID)
 	w.recalcStats(p)
-	w.events = append(w.events, InventoryChanged{Player: p.ID})
+	w.inventoryChanged(p)
 	return nil
 }
 
