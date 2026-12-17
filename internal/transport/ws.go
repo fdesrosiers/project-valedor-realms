@@ -65,7 +65,7 @@ func Handler(g *game.Game) http.HandlerFunc {
 			return
 		}
 		c := &conn{out: make(chan []byte, sendBuffer)}
-		id, err := g.Join(join.Name, c)
+		id, err := g.Join(join.Name, join.Class, c)
 		if err != nil {
 			log.Printf("join: %v", err)
 			ws.Close(websocket.StatusTryAgainLater, "server unavailable")
@@ -90,6 +90,28 @@ func Handler(g *game.Game) http.HandlerFunc {
 				g.Input(id, m.DX, m.DY)
 			case *protocol.Attack:
 				g.Attack(id, world.EntityID(m.Target))
+			case *protocol.Cast:
+				g.Cast(id, m.Ability, world.EntityID(m.Target))
+			case *protocol.PartyInvite:
+				g.PartyInvite(id, world.EntityID(m.Target))
+			case *protocol.PartyAccept:
+				g.PartyAccept(id)
+			case *protocol.PartyDecline:
+				g.PartyDecline(id)
+			case *protocol.PartyLeave:
+				g.PartyLeave(id)
+			case *protocol.Pickup:
+				g.Pickup(id, world.EntityID(m.Loot))
+			case *protocol.UseItem:
+				g.UseItem(id, m.Index)
+			case *protocol.Unequip:
+				g.Unequip(id, m.Slot)
+			case *protocol.QuestAccept:
+				g.QuestAccept(id, m.Quest)
+			case *protocol.QuestComplete:
+				g.QuestComplete(id, m.Quest)
+			case *protocol.QuestAbandon:
+				g.QuestAbandon(id, m.Quest)
 			default:
 				log.Printf("%s: unexpected message %T", id, m)
 			}

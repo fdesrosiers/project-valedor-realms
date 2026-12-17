@@ -6,6 +6,8 @@ package world
 //	  ^                                                                    |
 //	  +--------------------(back at spawn, full health)--------------------+
 
+// Default monster tuning, used by SpawnMonster (tests). Real monsters get
+// their values from content files through Spawn.
 const (
 	MonsterSpeed = 4.0 // tiles/s: slower than players, so they can flee
 	BiteRange    = 1.2 // tiles, centre to centre
@@ -37,26 +39,31 @@ func (w *World) updateMonsters(dt float64) {
 }
 
 func (w *World) chase(m *Monster, dt float64) {
+	w.pickTarget(m)
 	p, ok := w.players[m.target]
-	if !ok || m.Pos.Dist(m.spawn) > LeashRadius {
-		m.ai = aiReturning
-		m.target = ""
+	if !ok || m.Pos.Dist(m.spawn) > m.stats.LeashRadius {
+		w.evade(m)
 		return
 	}
+	if m.stunned() {
+		return // no moving, no biting
+	}
+	if w.useMonsterAbility(m, p) {
+		return // the ability took this tick
+	}
 
-	dist := m.Pos.Dist(p.Pos)
-	if dist > BiteRange {
-		// Move toward the target, with wall collision like players.
-		dir := p.Pos.Sub(m.Pos).Scale(1 / dist)
-		delta := dir.Scale(MonsterSpeed * dt)
-		m.Pos = w.moveX(m.Pos, delta.X)
-		m.Pos = w.moveY(m.Pos, delta.Y)
+	if m.Pos.Dist(p.Pos) > m.stats.BiteRange {
+		// Move toward the target around walls (monster_nav.go). If no path
+		// exists, the player is unreachable: give up and go home.
+		if !w.navigateToward(m, p.Pos, dt) {
+			w.evade(m)
+		}
 		return
 	}
 
 	if w.now >= m.nextBiteAt {
-		m.nextBiteAt = w.now + BiteCooldown
-		w.damagePlayer(m.ID, p, BiteDamage)
+		m.nextBiteAt = w.now + m.stats.BiteCooldown
+		w.damagePlayer(m.ID, p, m.stats.BiteDamage)
 	}
 }
 
@@ -64,32 +71,32 @@ func (w *World) chase(m *Monster, dt float64) {
 // mob in WoW), and heals to full on arrival.
 func (w *World) returnHome(m *Monster, dt float64) {
 	dist := m.Pos.Dist(m.spawn)
-	step := MonsterSpeed * dt
+	step := m.stats.Speed * dt
 	if dist <= step {
 		m.Pos = m.spawn
 		m.HP = m.MaxHP
 		m.ai = aiIdle
 		clear(m.attackers) // full health again: old hits no longer count
+		clear(m.threat)
 		return
 	}
 	dir := m.spawn.Sub(m.Pos).Scale(1 / dist)
 	m.Pos = m.Pos.Add(dir.Scale(step))
 }
 
-// damagePlayer applies damage to a player. A killed player respawns at the
-// world spawn with full health, and monsters chasing them give up.
-func (w *World) damagePlayer(source EntityID, p *Player, amount int) {
+// damagePlayer applies damage to a player (after shields) and reports whether
+// it killed them. A killed player respawns at the world spawn with full
+// health and mana, no effects, and monsters chasing them move on.
+func (w *World) damagePlayer(source EntityID, p *Player, amount int) bool {
+	amount = p.mitigate(amount)
 	p.HP -= amount
 	killed := p.HP <= 0
 	if killed {
+		p.effects = nil
 		p.HP = p.MaxHP
+		p.Mana = float64(p.MaxMana)
 		p.Pos = w.spawn
-		for _, m := range w.monsters {
-			if m.target == p.ID {
-				m.ai = aiReturning
-				m.target = ""
-			}
-		}
+		w.forgetPlayer(p.ID) // monsters move on to the next player on their table
 	}
 	w.events = append(w.events, DamageDealt{
 		Source: source,
@@ -97,4 +104,5 @@ func (w *World) damagePlayer(source EntityID, p *Player, amount int) {
 		Amount: amount,
 		Killed: killed,
 	})
+	return killed
 }

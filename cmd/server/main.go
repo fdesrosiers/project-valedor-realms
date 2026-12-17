@@ -6,10 +6,12 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"realm/internal/content"
 	"realm/internal/game"
 	"realm/internal/transport"
 	"realm/internal/world"
@@ -18,13 +20,35 @@ import (
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	tickRate := flag.Int("tick", 20, "simulation ticks per second")
+	contentDir := flag.String("content", "content", "directory with monsters.json, classes.json, items.json, quests.json and zone1.json")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	w := world.New(world.DefaultZone(), world.DefaultSpawn)
-	w.SpawnMonster("wolf", "Wolf", world.Vec2{X: 36.5, Y: 32.5}, 50)
+	c, err := content.Load(os.DirFS(*contentDir))
+	if err != nil {
+		log.Fatal(err)
+	}
+	w.Seed(uint64(time.Now().UnixNano())) // different loot rolls every run
+	for id, it := range c.Items {
+		w.AddItem(it.Item(id))
+	}
+	for id, cl := range c.Classes {
+		w.AddClass(cl.Stats(id))
+	}
+	for _, s := range c.Zone.Spawns {
+		w.Spawn(c.Monsters[s.Monster].Stats(s.Monster), world.Vec2{X: s.X, Y: s.Y})
+	}
+	for _, n := range c.Zone.NPCs {
+		w.AddNPC(world.NPC{ID: world.EntityID(n.ID), Name: n.Name, Pos: world.Vec2{X: n.X, Y: n.Y}})
+	}
+	for id := range c.Quests {
+		w.AddQuest(c.Quest(id))
+	}
+	log.Printf("loaded %d classes, %d items, %d monster kinds, %d spawns, %d npcs, %d quests",
+		len(c.Classes), len(c.Items), len(c.Monsters), len(c.Zone.Spawns), len(c.Zone.NPCs), len(c.Quests))
 	g := game.New(w, *tickRate)
 	go g.Run(ctx)
 

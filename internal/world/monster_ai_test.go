@@ -157,3 +157,21 @@ func TestTick_PlayerKilled_MonsterStopsChasing(t *testing.T) {
 		t.Errorf("player hp = %d, want %d (no more bites)", hp, PlayerMaxHP)
 	}
 }
+
+func TestTick_PlayerKilled_RespawnsWithFullMana(t *testing.T) {
+	// Arrange: Papa away from spawn, low HP and empty mana
+	w, wolf := newAIWorld(t, Vec2{4.5, 1.5})
+	w.players["p1"].Pos = Vec2{3.5, 1.5}
+	w.players["p1"].HP = BiteDamage
+	w.players["p1"].Mana = 0
+	w.Attack("p1", wolf)
+
+	// Act
+	w.Tick(0.05)
+
+	// Assert
+	p, _ := w.Player("p1")
+	if p.Mana != p.MaxMana {
+		t.Errorf("player mana = %d, want full %d", p.Mana, p.MaxMana)
+	}
+}
