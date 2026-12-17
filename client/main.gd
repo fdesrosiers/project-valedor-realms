@@ -32,6 +32,16 @@ const REASONS := {
 var floaters: Array = []           # [{text, pos, age, color}]
 
 func _ready() -> void:
+	xp_bar.show_percentage = false     # first: removes the text's minimum size
+	xp_bar.anchor_left = 0.5           # anchors: middle of the screen horizontally...
+	xp_bar.anchor_right = 0.5
+	xp_bar.anchor_top = 1.0            # ...and at the very bottom vertically
+	xp_bar.anchor_bottom = 1.0
+	xp_bar.offset_left = -200          # offsets relative to the anchors:
+	xp_bar.offset_right = 200          # 400 px wide, centered
+	xp_bar.offset_top = -32            # 16 px high,
+	xp_bar.offset_bottom = -16         # 16 px above the bottom edge
+		
 	var err := ws.connect_to_url(server_url)
 	if err != OK:
 		push_error("Could not connect to %s (error %d)" % [server_url, err])
