@@ -53,6 +53,12 @@ const REASONS := {
 	"quest_not_ready": "Quest objectives are not complete",
 }
 
+const JOIN_REFUSALS := {
+	"already_online": "This character is already playing",
+	"load_failed": "This character's save could not be read (see the server log)",
+	"unknown_class": "Unknown class",
+}
+
 const BASIC_ATTACK := {
 	"id": "attack",
 	"name": "Attack",
@@ -138,6 +144,14 @@ func _process(delta: float) -> void:
 			_send_input()
 		WebSocketPeer.STATE_CLOSED:
 			push_warning("Disconnected (%d) %s" % [ws.get_close_code(), ws.get_close_reason()])
+			if my_id == "":   # never got in: back to the picker, with the reason
+				connecting = false
+				joined = false
+				hud.show_join(player_name, player_class,
+					JOIN_REFUSALS.get(ws.get_close_reason(), "Could not join the server"))
+				ws = WebSocketPeer.new()
+				return
+			hud.show_notice("Disconnected from the server", Color.RED)
 			set_process(false)
 
 	# Smooth between 20 Hz server snapshots so movement looks fluid at 60+ fps.

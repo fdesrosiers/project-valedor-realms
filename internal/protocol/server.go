@@ -228,6 +228,15 @@ const (
 	ReasonUnknown          = "unknown"
 )
 
+// Join refusals. They are sent as the WebSocket close reason, since the
+// connection ends there.
+const (
+	JoinUnknownClass  = "unknown_class"
+	JoinAlreadyOnline = "already_online"
+	JoinLoadFailed    = "load_failed"
+	JoinUnavailable   = "server_unavailable"
+)
+
 // EffectApplied is broadcast when a buff or debuff lands on someone.
 type EffectApplied struct {
 	Type     string  `json:"type"`

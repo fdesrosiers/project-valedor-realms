@@ -15,3 +15,6 @@ client/.godot/
 # OS
 .DS_Store
 Thumbs.db
+
+# Saved characters
+/data/

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"realm/internal/protocol"
@@ -35,6 +36,8 @@ type joinResult struct {
 type joinCmd struct {
 	name   string
 	class  string
+	key    *CharacterKey    // claimed character, nil if not saved
+	saved  *world.Character // progress to restore, nil for a new character
 	sender Sender
 	reply  chan joinResult
 }
@@ -73,22 +76,44 @@ type Game struct {
 	done     chan struct{}
 	clients  map[world.EntityID]Sender
 	nextID   int
+
+	// Persistence, see persistence.go. saver is nil when it is off.
+	saver      *saver
+	online     map[CharacterKey]bool
+	characters map[world.EntityID]CharacterKey // players whose progress is saved
+	steps      int
 }
 
 func New(w *world.World, tickRate int) *Game {
 	return &Game{
-		world:    w,
-		tickRate: tickRate,
-		cmds:     make(chan command, 256),
-		done:     make(chan struct{}),
-		clients:  make(map[world.EntityID]Sender),
+		world:      w,
+		tickRate:   tickRate,
+		cmds:       make(chan command, 256),
+		done:       make(chan struct{}),
+		clients:    make(map[world.EntityID]Sender),
+		online:     make(map[CharacterKey]bool),
+		characters: make(map[world.EntityID]CharacterKey),
 	}
 }
 
 // Run is the game loop. Everything that touches the World happens here,
 // on a single goroutine: no locks needed.
+//
+// When ctx is cancelled, everyone is saved before Done is closed.
 func (g *Game) Run(ctx context.Context) {
 	defer close(g.done)
+	if g.saver != nil {
+		stop, finished := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(finished)
+			g.saver.run(stop)
+		}()
+		defer func() {
+			g.saveAll()
+			close(stop)
+			<-finished // the last write is on disk
+		}()
+	}
 	ticker := time.NewTicker(time.Second / time.Duration(g.tickRate))
 	defer ticker.Stop()
 	for {
@@ -103,15 +128,27 @@ func (g *Game) Run(ctx context.Context) {
 	}
 }
 
+// Done is closed when the loop has stopped and every character is saved.
+func (g *Game) Done() <-chan struct{} { return g.done }
+
 // Join registers a client and returns its player ID.
 // It returns ErrGameStopped if the game loop is not running.
 func (g *Game) Join(name, class string, s Sender) (world.EntityID, error) {
-	reply := make(chan joinResult, 1)
-	if !g.submit(joinCmd{name: name, class: class, sender: s, reply: reply}) {
+	cmd := joinCmd{name: cleanName(name), class: class, sender: s, reply: make(chan joinResult, 1)}
+	// Unnamed players are not saved: "Hero 3" is someone else after a restart.
+	if g.saver != nil && cmd.name != "" {
+		key := CharacterKey{Name: strings.ToLower(cmd.name), Class: class}
+		saved, err := g.openCharacter(key)
+		if err != nil {
+			return "", err
+		}
+		cmd.key, cmd.saved = &key, saved
+	}
+	if !g.submit(cmd) {
 		return "", ErrGameStopped
 	}
 	select {
-	case r := <-reply:
+	case r := <-cmd.reply:
 		return r.id, r.err
 	case <-g.done:
 		return "", ErrGameStopped
@@ -194,6 +231,10 @@ func (g *Game) handle(c command) {
 	switch c := c.(type) {
 	case joinCmd:
 		g.handleJoin(c)
+	case claimCmd:
+		g.handleClaim(c)
+	case releaseCmd:
+		delete(g.online, c.key)
 	case leaveCmd:
 		g.handleLeave(c)
 	case inputCmd:
@@ -219,6 +260,11 @@ func (g *Game) step() {
 	}
 	msg := encodeState(g.world.Snapshot())
 	g.broadcast(msg, "")
+
+	g.steps++
+	if g.steps%(g.tickRate*AutosaveInterval) == 0 {
+		g.saveAll()
+	}
 }
 
 // onceSet remembers which "full refresh" messages (inventory, quest log) were
@@ -455,11 +501,17 @@ func (g *Game) handleJoin(c joinCmd) {
 	if name == "" {
 		name = fmt.Sprintf("Hero %d", g.nextID)
 	}
-	if _, err := g.world.JoinAs(id, name, c.class); err != nil {
+	if err := g.addPlayer(id, name, c); err != nil {
+		if c.key != nil {
+			delete(g.online, *c.key)
+		}
 		c.reply <- joinResult{err: fmt.Errorf("join %q: %w", name, err)}
 		return
 	}
 	g.clients[id] = c.sender
+	if c.key != nil {
+		g.characters[id] = *c.key
+	}
 
 	msg := mustJSON(protocol.PlayerEvent{
 		Type: protocol.TypePlayerJoined,
@@ -480,8 +532,29 @@ func (g *Game) handleJoin(c joinCmd) {
 	log.Printf("%s joined as %q", id, name)
 }
 
+// addPlayer puts a new or returning player in the world.
+func (g *Game) addPlayer(id world.EntityID, name string, c joinCmd) error {
+	if c.saved == nil {
+		_, err := g.world.JoinAs(id, name, c.class)
+		return err
+	}
+	dropped, err := g.world.Restore(id, name, c.class, *c.saved)
+	if len(dropped) > 0 {
+		log.Printf("%s: no longer in the game content, dropped from the save: %v", name, dropped)
+	}
+	return err
+}
+
 func (g *Game) handleLeave(c leaveCmd) {
 	player, ok := g.world.Player(c.id)
+
+	// Save before removing the player, and only then free the character: a
+	// rejoin handled after this point is sure to find this save.
+	g.savePlayer(c.id)
+	if key, saved := g.characters[c.id]; saved {
+		delete(g.characters, c.id)
+		delete(g.online, key)
+	}
 
 	g.world.Leave(c.id)
 	delete(g.clients, c.id)

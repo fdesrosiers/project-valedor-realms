@@ -13,6 +13,7 @@ import (
 
 	"realm/internal/content"
 	"realm/internal/game"
+	"realm/internal/storage"
 	"realm/internal/transport"
 	"realm/internal/world"
 )
@@ -21,6 +22,7 @@ func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	tickRate := flag.Int("tick", 20, "simulation ticks per second")
 	contentDir := flag.String("content", "content", "directory with monsters.json, classes.json, items.json, quests.json and zone1.json")
+	dataDir := flag.String("data", "data", "directory where characters are saved (empty = do not save)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -50,6 +52,14 @@ func main() {
 	log.Printf("loaded %d classes, %d items, %d monster kinds, %d spawns, %d npcs, %d quests",
 		len(c.Classes), len(c.Items), len(c.Monsters), len(c.Zone.Spawns), len(c.Zone.NPCs), len(c.Quests))
 	g := game.New(w, *tickRate)
+	if *dataDir != "" {
+		store, err := storage.NewFiles(*dataDir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		g.UseStore(store)
+		log.Printf("saving characters in %s", *dataDir)
+	}
 	go g.Run(ctx)
 
 	mux := http.NewServeMux()
@@ -68,5 +78,6 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	<-g.Done() // exiting earlier would lose the last saves
 	log.Print("server stopped")
 }

@@ -72,8 +72,7 @@ Status legend: 🟢 in progress · ⚪ todo · ✅ done
 ## Other ideas (from AGENTS.md roadmap / known gaps)
 - ⚪ Loot ownership / round-robin in parties
 - ⚪ Gold, vendors, dropping/destroying items
-- ⚪ Persistence (characters, inventories) — note: keep `internal/world` I/O-free
-- ⚪ Report `ErrUnknownClass` properly on join instead of "server unavailable"
+- ⚪ Accounts / passwords (today, typing a character's name is enough to play it)
 
 ---
 
@@ -83,4 +82,5 @@ Status legend: 🟢 in progress · ⚪ todo · ✅ done
 - ✅ XP & leveling, classes, mana, abilities, action bar
 - ✅ Status effects, parties & ally heals
 - ✅ Loot, inventory & equipment, elite monsters
+- ✅ Persistence: characters saved as JSON files (2026-12-22), join refusals with a reason
 - ✅ Quests & NPC quest-giver (kill/collect objectives, chains, level gates, tracker + dialog)

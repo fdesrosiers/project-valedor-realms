@@ -15,6 +15,8 @@ Server flags:
 - `-tick` (default `20`) — simulation ticks per second
 - `-content` (default `content`) — directory with `monsters.json`, `classes.json`, `items.json`, and `zone1.json`
 
+- `-data` (default `data`) — directory where characters are saved, one JSON file each (empty = do not save). A character is its name + class; unnamed heroes are not saved.
+
 ### Client (Godot 4.7)
 
 Open `client/` in Godot and press F5.

@@ -3,6 +3,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"time"
@@ -68,7 +69,7 @@ func Handler(g *game.Game) http.HandlerFunc {
 		id, err := g.Join(join.Name, join.Class, c)
 		if err != nil {
 			log.Printf("join: %v", err)
-			ws.Close(websocket.StatusTryAgainLater, "server unavailable")
+			ws.Close(joinRefusal(err))
 			return
 		}
 		defer g.Leave(id)
@@ -116,6 +117,21 @@ func Handler(g *game.Game) http.HandlerFunc {
 				log.Printf("%s: unexpected message %T", id, m)
 			}
 		}
+	}
+}
+
+// joinRefusal picks the close code and reason telling the client why it could
+// not join.
+func joinRefusal(err error) (websocket.StatusCode, string) {
+	switch {
+	case errors.Is(err, world.ErrUnknownClass):
+		return websocket.StatusPolicyViolation, protocol.JoinUnknownClass
+	case errors.Is(err, game.ErrAlreadyOnline):
+		return websocket.StatusPolicyViolation, protocol.JoinAlreadyOnline
+	case errors.Is(err, game.ErrLoadFailed):
+		return websocket.StatusInternalError, protocol.JoinLoadFailed
+	default:
+		return websocket.StatusTryAgainLater, protocol.JoinUnavailable
 	}
 }
 

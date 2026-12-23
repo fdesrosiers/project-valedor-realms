@@ -34,6 +34,7 @@ const EFFECT_COLORS := {
 
 var join_overlay: ColorRect
 var name_input: LineEdit
+var join_error: Label
 var default_class: String = "warrior"
 var status_label: Label
 var effects_label: RichTextLabel
@@ -131,9 +132,17 @@ func _build_join_overlay() -> void:
 	box.add_child(title)
 
 	name_input = LineEdit.new()
-	name_input.placeholder_text = "Hero name (optional)"
+	name_input.placeholder_text = "Hero name (needed to save your progress)"
+	name_input.max_length = 16   # same as the server
+	name_input.custom_minimum_size = Vector2(330, 0)
 	name_input.text_submitted.connect(func(_text: String): _submit_join(default_class))
 	box.add_child(name_input)
+
+	join_error = Label.new()   # why the last attempt was refused
+	join_error.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	join_error.add_theme_color_override("font_color", Color("#f87171"))
+	join_error.visible = false
+	box.add_child(join_error)
 
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 12)
@@ -152,7 +161,9 @@ func _submit_join(chosen_class: String) -> void:
 	join_requested.emit(name_input.text.strip_edges(), chosen_class)
 
 
-func show_join(initial_name: String, initial_class: String) -> void:
+func show_join(initial_name: String, initial_class: String, error: String = "") -> void:
+	join_error.text = error
+	join_error.visible = error != ""
 	name_input.text = initial_name
 	default_class = initial_class if initial_class != "" else "warrior"
 	bars.visible = false

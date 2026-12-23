@@ -22,7 +22,7 @@ go build -o /dev/null ./cmd/server  # verify server binary builds cleanly
 
 ```bash
 go run ./cmd/server             # listens on :8080, 20 ticks/s, loads content/
-# Flags: -addr :8080  -tick 20  -content content
+# Flags: -addr :8080  -tick 20  -content content  -data data (saved characters, empty = off)
 ```
 
 Godot client: open `client/` in Godot 4.7 and press **F5** (or run with CLI flags: `godot --path client -- --class=mage --name=Papa`).
@@ -49,6 +49,7 @@ Godot client: open `client/` in Godot 4.7 and press **F5** (or run with CLI flag
    - `internal/content`: JSON loading & validation via `fs.FS` (enabling `fstest.MapFS` tests); converts templates to `world.*Stats`.
    - `internal/protocol`: wire JSON types and C→S envelope decoder registry. No simulation or networking logic.
    - `internal/game`: owns `World`, translates commands → `World` calls, drains domain events → broadcasts JSON via the `Sender` interface. No WebSocket imports.
+   - `internal/storage`: writes characters to disk (`game.CharacterStore` as JSON files). The only package that writes files.
    - `internal/transport`: the **only** package that knows about HTTP/WebSockets (`github.com/coder/websocket`).
    - `cmd/server`: thin wiring layer (flags, content loading, HTTP server, graceful shutdown).
 
@@ -90,6 +91,7 @@ internal/world/
                            swept AABB wall collision, Snapshot, PlayerState (incl. active Cooldowns)
   class.go                 ClassStats, DefaultClass ("adventurer"), ErrUnknownClass, mana regen
   ability.go               Ability, AbilityKind (damage/aoe/heal/buff/taunt), Cast (ally heals), cooldowns, AbilityCast, Healed
+  character.go             Character (what is saved), ExportCharacter (deep copy), Restore (checked against current content)
   effects.go               Status effects (slow/dot/shield/stun/taunt) on Entity: apply/refresh, tick, speedFactor, mitigate
   party.go                 Parties: invite/accept/decline/leave, leader handoff, per-player PartyUpdate events
   items.go                 Items, loot tables & ground bags, bag/equipment, UseItem/Unequip, recalcStats, seeded RNG
@@ -116,7 +118,11 @@ internal/protocol/
 internal/game/
   game.go                  Single-goroutine game loop, command channel (typed cmds + generic actionCmd closures),
                            Sender interface, event routing (broadcast vs. per-player), encoding
+  persistence.go           CharacterStore interface, character claims, autosave, saver goroutine (never blocks the loop)
   game_test.go             Loop & broadcast tests using fakeSender and messagesOf[T]
+
+internal/storage/
+  files.go                 CharacterStore as one JSON file per character: versioned format, atomic write, safe file names
 
 internal/transport/
   ws.go                    WebSocket upgrade, join handshake, non-blocking send buffer (64), 10s ping loop
@@ -180,6 +186,7 @@ Executed at `tickRate` Hz (default `20` Hz, `dt = 0.05s`):
 - **Taunt (`threat.go`):** `taunt` abilities raise the caster's threat to the monster's current maximum and switch its target immediately; with a `taunt` effect (3s for the warrior) nobody can pull until it expires, though threat keeps accumulating; afterwards others need > 110%. Pulls idle monsters; refused (`invalid_target`) on evading ones.
 - **Telegraphed Attacks (`telegraph.go`):** `slam` locks a circle on the target's position, roots the monster for `castTime`, then hits every player whose centre is inside at impact (walls don't block it). Cancelled by stun, death or evade; never started on a stunned target. The wind-up is part of `state` (`monsters[].cast`), not an event, so it needs no "cancelled" message; `monster_ability` (kind `slam`) is sent at impact. Alpha Wolf uses Crushing Slam.
 - **Quests & NPCs (`quests.go`):** NPCs (from `zone1.json`) offer quests from `quests.json`. A player stores only active quests (kill counters per objective) and done quests; the status (`locked`/`available`/`active`/`ready`/`done`) is **derived** each time. `kill` objectives count kills credited like XP (attackers + party members within 30 tiles, via `rewardKill` → `creditKill`); `collect` objectives are derived from the bag (equipped items don't count) and their items are taken on turn-in. Accept/turn-in require standing within `QuestRange` (3 tiles) of the giver. `CompleteQuest` validates everything (incl. bag space for rewards) before changing anything. Quest chains via `requires`, gating via `minLevel` (a level-up refreshes the log). `AbandonQuest` works anywhere: kill progress is lost, collected items stay, the quest becomes available again. `quest` slot items can't be used. Client: `!`/`?` markers over NPCs, dialog with Accept/Complete/Abandon, tracker with live progress and Abandon (confirmation popup), notices from diffing the quest log.
+- **Persistence (`world/character.go`, `game/persistence.go`, `storage/files.go`):** a character is identified by name (case-insensitive, max 16 characters) + class and saved in `data/<class>_<name>.json` on leave, every 30s, and on shutdown (`main` waits for `g.Done()`). Unnamed players are not saved. Saved: XP, position, HP, mana, bag, equipment, quests; level and max stats are derived. The loop never does I/O: joins load on the connection goroutine after claiming the character on the loop, and a saver goroutine writes. When adding a lasting field to `Player`, add it to `Character`, `ExportCharacter`, `Restore` and `storage.record`.
 - **Easy Class Selection:** Startup in-game class picker overlay (optional name + 1-click Warrior/Mage, works with Godot Multiple Instances), plus optional CLI args `--class=` / `--name=` and Inspector defaults.
 
 ---
@@ -204,6 +211,8 @@ Units are **tiles** (`1 tile = 32 px` on the client).
 | `quest_accept` | `quest` (quest ID) | Must be within 3 tiles of the giver NPC. |
 | `quest_complete` | `quest` (quest ID) | Turn in a `ready` quest near its giver. |
 | `quest_abandon` | `quest` (quest ID) | Drop an active/ready quest, anywhere. Kill progress lost, items kept. |
+
+A refused `join` closes the WebSocket with a reason: `already_online`, `unknown_class`, `load_failed` or `server_unavailable`.
 
 ### Server → Client (Flat JSON Objects)
 
@@ -280,9 +289,10 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
 ## 9. Known Limitations & Planned Roadmap
 
 - **Known minor gaps:**
-  - `internal/transport/ws.go`: `g.Join` failures currently close the WebSocket with `StatusTryAgainLater` / `"server unavailable"` even on `world.ErrUnknownClass`.
   - `DefaultZone()` in `internal/world/grid.go` is a hardcoded `64×64` placeholder map.
-  - No persistence/database (inventories and parties are lost on disconnect), no PvP, no monster-on-monster collision.
+  - No accounts or passwords: anyone can play a character by typing its name. Fine on a LAN, not on the internet.
+  - After a network cut, a character stays "already online" until the ping fails (up to ~15s). Parties are lost on disconnect.
+  - No PvP, no monster-on-monster collision.
   - Loot is free-for-all (no ownership/round-robin); bags cannot be dropped or destroyed; no gold/vendors.
   - The client's `BASIC_ATTACK` slot hardcodes attack range/cooldown/power (power does not reflect level or gear).
 - **Planned next steps:**
