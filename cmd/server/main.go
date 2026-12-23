@@ -21,17 +21,20 @@ import (
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	tickRate := flag.Int("tick", 20, "simulation ticks per second")
-	contentDir := flag.String("content", "content", "directory with monsters.json, classes.json, items.json, quests.json and zone1.json")
+	contentDir := flag.String("content", "content", "directory with monsters.json, classes.json, items.json, quests.json, tiles.json, zone1.json and maps/")
 	dataDir := flag.String("data", "data", "directory where characters are saved (empty = do not save)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	w := world.New(world.DefaultZone(), world.DefaultSpawn)
 	c, err := content.Load(os.DirFS(*contentDir))
 	if err != nil {
 		log.Fatal(err)
+	}
+	w := world.New(c.Grid, world.Vec2{X: c.Zone.Start.X, Y: c.Zone.Start.Y})
+	for _, r := range c.Zone.Regions {
+		w.AddRegion(r.Region())
 	}
 	w.Seed(uint64(time.Now().UnixNano())) // different loot rolls every run
 	for id, it := range c.Items {

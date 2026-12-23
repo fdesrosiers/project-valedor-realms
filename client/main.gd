@@ -3,6 +3,7 @@ extends Node2D
 ## The server is the authority; we only render, smooth and forward input.
 const Movement = preload("res://movement.gd")
 const Prediction = preload("res://prediction.gd")
+const MapView = preload("res://map_view.gd")
 
 @onready var hud = $HUD
 @onready var camera: Camera2D = $Camera2D
@@ -26,7 +27,9 @@ var connecting := false
 var joined := false
 var my_id := ""
 var map_size := Vector2i.ZERO
-var walls: Array = []
+var regions: Array = []     # [{name, subtitle, x, y, width, height}], most specific first
+var region_name := ""       # where we are, to announce changes
+var map_view := MapView.new()
 var players := {}           # id -> {name, pos, target, hp, effects, ...}
 var monsters := {}
 var loot := {}              # id -> {name, pos}
@@ -109,6 +112,7 @@ var floaters: Array = []           # [{text, pos, age, color}]
 var effects: Array = []            # visual effects: [{kind, from, to, radius, age, duration, color}]
 
 func _ready() -> void:
+	add_child(map_view)
 	hud.join_requested.connect(_on_join_requested)
 	hud.ability_triggered.connect(_trigger_slot)
 	hud.invite_answered.connect(_answer_invite)
@@ -207,6 +211,7 @@ func _process(delta: float) -> void:
 		# Walking away from an NPC closes its dialog, like in WoW.
 		if talking_to != "" and me.pos.distance_to(npcs[talking_to].pos) > QUEST_RANGE + 1.0:
 			_close_quest_dialog()
+	_announce_region()
 	hud.set_party(_party_rows())
 	hud.set_boss(_nearby_boss())
 	queue_redraw()
@@ -270,7 +275,13 @@ func _handle(text: String) -> void:
 			my_id = msg.id
 			step_time = 1.0 / float(msg.tickRate)
 			map_size = Vector2i(int(msg.map.width), int(msg.map.height))
-			walls = msg.map.walls
+			map_view.setup(msg.map.tiles, msg.map.legend, TILE)
+			regions = msg.map.get("regions", [])
+			camera.limit_left = 0
+			camera.limit_top = 0
+			camera.limit_right = int(map_size.x * TILE)
+			camera.limit_bottom = int(map_size.y * TILE)
+			var walls := _blocked_tiles(msg.map.tiles, msg.map.legend)
 			prediction = Prediction.new(Movement.new(map_size.x, map_size.y, walls), step_time)
 			abilities = [BASIC_ATTACK]
 			for ab in msg.get("abilities", []):
@@ -488,6 +499,28 @@ func _party_rows() -> Array:
 	return rows
 
 
+## Every tile nobody can walk on, as [x, y], for movement prediction.
+func _blocked_tiles(rows: Array, legend: Dictionary) -> Array:
+	var blocked: Array = []
+	for y in rows.size():
+		for x in rows[y].length():
+			if legend[rows[y][x]].get("blocked", false):
+				blocked.append([x, y])
+	return blocked
+
+
+func _announce_region() -> void:
+	if not players.has(my_id):
+		return
+	var pos: Vector2 = players[my_id].pos
+	for r in regions:
+		if Rect2(r.x, r.y, r.width, r.height).has_point(pos):
+			if r.name != region_name:
+				region_name = r.name
+				hud.show_region(r.name, r.get("subtitle", ""))
+			return
+
+
 ## The closest boss worth a big health bar, or {} if there is none around.
 func _nearby_boss() -> Dictionary:
 	var found := {}
@@ -505,11 +538,7 @@ func _nearby_boss() -> Dictionary:
 # --- Drawing -------------------------------------------------------------
 
 func _draw() -> void:
-	# Ground and walls
-	draw_rect(Rect2(Vector2.ZERO, Vector2(map_size) * TILE), Color("#2d4a2b"))
-	for w in walls:
-		draw_rect(Rect2(Vector2(w[0], w[1]) * TILE, Vector2(TILE, TILE)), Color("#5a5a5a"))
-
+	# The terrain is already there: map_view.gd draws it, behind this node.
 	# Danger zones lie on the ground: under everything that moves
 	for id in monsters:
 		if monsters[id].cast != null:

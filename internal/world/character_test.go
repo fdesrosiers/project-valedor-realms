@@ -119,3 +119,23 @@ func TestExportCharacter_IsIndependentFromThePlayer(t *testing.T) {
 		t.Errorf("the exported copy changed: %+v", c)
 	}
 }
+
+func TestRestore_PositionWalledInSinceTheSave_StartsAtSpawn(t *testing.T) {
+	// Arrange: free ground, but no way to walk there
+	w := newTestWorld(t,
+		"############",
+		"#....#.....#",
+		"############")
+	c := Character{Pos: Vec2{8.5, 1.5}, HP: 10}
+
+	// Act
+	_, err := w.Restore("p1", "Papa", "", c)
+
+	// Assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := w.players["p1"]; p.Pos != w.spawn {
+		t.Errorf("pos = %v, want the spawn point %v", p.Pos, w.spawn)
+	}
+}

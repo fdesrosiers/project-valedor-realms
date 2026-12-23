@@ -69,7 +69,7 @@ Godot client: open `client/` in Godot 4.7 and press **F5** (or run with CLI flag
    - `(*Game).deliver` routes events: most are broadcast, but player-private ones (`PartyInvited`, `PartyDeclined`, `PartyUpdate`, `ItemLooted`, `InventoryChanged`, `QuestsChanged`, `QuestCompleted`) go only to the concerned player. Several `InventoryChanged` (or `QuestsChanged`) for one player in one tick send a single `inventory` (or `quests`) message (`onceSet`).
 
 7. **Client / HUD Separation**
-   - `client/main.gd` communicates with `client/hud.gd` only through public methods (`show_join`, `set_abilities`, `update_action_bar`, `set_mana`, `set_xp`, `set_effects`, `set_party`, `set_boss`, `show_invite`, `set_inventory`, `toggle_inventory`, `set_quests`, `show_quest_dialog`, `hide_quest_dialog`, `show_notice`, etc.) and signals (`join_requested`, `ability_triggered`, `invite_answered`, `item_used`, `item_unequipped`, `party_leave_requested`, `quest_accept_requested`, `quest_complete_requested`, `quest_abandon_requested`, `quest_dialog_closed`). It never accesses HUD child nodes directly.
+   - `client/main.gd` communicates with `client/hud.gd` only through public methods (`show_join`, `set_abilities`, `update_action_bar`, `set_mana`, `set_xp`, `set_effects`, `set_party`, `set_boss`, `show_region`, `show_invite`, `set_inventory`, `toggle_inventory`, `set_quests`, `show_quest_dialog`, `hide_quest_dialog`, `show_notice`, etc.) and signals (`join_requested`, `ability_triggered`, `invite_answered`, `item_used`, `item_unequipped`, `party_leave_requested`, `quest_accept_requested`, `quest_complete_requested`, `quest_abandon_requested`, `quest_dialog_closed`). It never accesses HUD child nodes directly.
    - Prefer building dynamic HUD widgets in `hud.gd` rather than hand-editing Godot 4.7 `.tscn` `unique_id` node trees.
    - Keep `mouse_filter = 2` (`MOUSE_FILTER_IGNORE`) on layout containers in `hud.tscn`/`hud.gd` so HUD wrappers do not block left-clicks on monsters. Keep `focus_mode = Control.FOCUS_NONE` on action-bar buttons so clicking them doesn't steal keyboard focus.
 
@@ -86,7 +86,9 @@ content/
   monsters.json            Monster templates (HP, speed, bite stats, leash, XP, respawn)
   items.json               Items (slot weapon/armor/trinket/consumable/quest, stat bonuses, potion effects)
   quests.json              Quests (giver NPC, prerequisite, minLevel, kill/collect objectives, XP + item rewards)
-  zone1.json               Monster spawn placements (monster key, x, y) and NPCs (id, name, x, y)
+  tiles.json               Map legend: character -> {name, blocked}
+  maps/valedor.txt         The terrain, one character per tile (see WORLD.md)
+  zone1.json               Map file, start point, named regions, monster spawn placements (monster key, x, y) and NPCs (id, name, x, y)
 
 internal/content/
   content.go               fs.FS JSON loader, validation, template -> world stats conversion
@@ -113,7 +115,7 @@ internal/world/
   monster_nav.go           Chase navigation: line-of-sight shortcut, cached path, throttled repath, unreachable -> evade
   progression.go           XP table (levels 1-6), kill XP for attackers + nearby party members (ID order), level-ups
   events.go                DamageDealt, DrainEvents()
-  grid.go                  Tile, Grid, ParseGrid (ASCII maps for tests), DefaultZone (64x64 pillars)
+  grid.go                  Tile, Grid, ParseGrid (ASCII maps for tests), NewGrid (map rows + legend), Region, DefaultZone (64x64, tests only)
   vec.go                   Vec2 math (Add, Sub, Scale, Len, Dist, ClampLen)
   *_test.go                Unit tests per subsystem (world, class, ability, monster_ai, progression, events, spawn)
 
@@ -142,6 +144,7 @@ client/
                            NPCs with !/? quest markers, quest notices (diff of the quest log),
                            click: monster > NPC (talk) > loot bag (pickup) > player; keys: 1-9, I (bag), P (invite), Y/N, Esc
   movement.gd              Copy of the server's movement rule (must match internal/world)
+  map_view.gd              Draws the terrain once, in chunks, from tile names (shapes only, no images)
   prediction.gd            Prediction & reconciliation of our own player
   tests/                   run_tests.gd (headless), movement_cases.json (golden file written by the Go tests)
   hud.tscn / hud.gd        Startup class picker overlay, status label, active-effects line, WoW-style action bar
@@ -157,7 +160,7 @@ client/
 ### Connection Lifecycle
 1. Client opens WS to `/ws` and sends `{"type":"join","data":{"name":"...","class":"..."}}` as its **first** message (any other first message closes with `StatusPolicyViolation`).
 2. `transport` calls `g.Join(name, class, conn)` synchronously via `joinCmd` + reply channel.
-3. `Game.handleJoin` assigns ID `p<N>`, defaults empty name to `"Hero <N>"`, calls `World.JoinAs`, broadcasts `player_joined` to other players, and sends `welcome` (ID, tickRate, map walls, class abilities) to the new player.
+3. `Game.handleJoin` assigns ID `p<N>`, defaults empty name to `"Hero <N>"`, calls `World.JoinAs`, broadcasts `player_joined` to other players, and sends `welcome` (ID, tickRate, map tiles and regions, class abilities) to the new player.
 4. On disconnect, `defer g.Leave(id)` removes the player and broadcasts `player_left`.
 
 ### Simulation Tick Order (`World.Tick(dt)`)
@@ -178,7 +181,7 @@ Executed at `tickRate` Hz (default `20` Hz, `dt = 0.05s`):
 - **Multiplayer & Presence:** Multiple concurrent WebSocket clients, unique IDs/colors, join/leave HUD notices, 10s ping keepalive, non-blocking per-client send queue (`64` messages).
 - **Numbered Inputs (`movement.go`):** the client sends one numbered input per step; `state.players[].inputSeq` tells which one the position includes and `speed` gives the current speed (slows and stuns included).
 - **Client-Side Prediction (`client/prediction.gd`, `client/movement.gd`):** our own player moves at once, then on each `state` restarts from the server position and replays unconfirmed inputs. Small errors slide, errors > 2 tiles snap. Only our own movement is predicted: other entities are interpolated, damage/loot/mana wait for the server. `movement.gd` is a copy of the server's movement rule using 64-bit floats (never `Vector2`); **change both together**, then `go test ./internal/game -run Movement -update` and run the client tests. Debug keys: `F2` prediction on/off, `F3` ghost and real error, `F4` fake lag.
-- **Movement & Collision:** Clamped directional input (diagonal not faster), `0.8×0.8` tile hitbox, swept collision against a `64×64` walled/pillared `DefaultZone`, smooth client-side interpolation (`lerp`).
+- **Movement & Collision:** Clamped directional input (diagonal not faster), `0.8×0.8` tile hitbox, swept collision against a map file, smooth client-side interpolation (`lerp`).
 - **Basic Combat:** Left-click monster targeting (yellow outline) + `1` / Attack button. Server validates alive target, range (`1.5` tiles), and cooldown (`1.5s`). Refusals send `action_failed` only to the actor; hits broadcast `damage` and trigger monster aggro.
 - **Monster AI & Respawn:** Data-driven monster stats (`wolf`, `alpha_wolf`). Idle → Chasing on hit → Returning on leash radius or when its threat table is empty. Dead monsters hide from snapshots and respawn after `respawnDelay`.
 - **Monster Pathfinding (`path.go`, `monster_nav.go`):** Chasing monsters walk straight when they have line of sight (hitbox-aware `clearLine`), otherwise follow an A* path of tile centres. Paths are recomputed at most every `RepathInterval` (0.4s) and only when the target changes tile; searches are capped at `PathSearchLimit` expanded tiles. An unreachable target makes the monster evade home. Returning monsters still walk straight home ignoring walls (intentional, WoW-style evade).
@@ -197,6 +200,7 @@ Executed at `tickRate` Hz (default `20` Hz, `dt = 0.05s`):
 - **Loot & Inventory (`items.go`):** Monsters roll `loot` tables on death; bags lie on the ground 60s; click a bag within 1.5 tiles to pick it up. 16-slot bag + weapon/armor/trinket slots; equipping swaps with the current item; gear adds attack (basic attacks + damaging abilities), max HP and max mana (`recalcStats` is the single source of truth, also used by level-ups). Potions restore HP/mana (healing potion refused at full HP). Classes have `startingItems`.
 - **Elite Monsters (`monster_abilities.go`):** `elite` monsters are drawn bigger with a gold border. Abilities run in content order before moving/biting: `howl` pulls idle monsters within range onto the target, `charge` dashes to a target between `minRange` and `range` in line of sight, hits and applies an effect (Alpha Wolf: 1s stun). Cooldowns reset on evade/respawn.
 - **Bosses & Phases (`phases.go`):** `boss` monsters get a big health bar (client, within 14 tiles). `phases` in `monsters.json` replace speed, bite or the whole ability list below a share of max HP; code reads `m.stats` (current) and never `m.base` (as written). A slam with `target: "random"` aims at a player on the threat table other than the chased one, using the World's RNG. Fenrir (south-west den) is tuned for 2-3 level 4 players who dodge.
+- **Map & Regions (`content/maps.go`, `client/map_view.gd`):** the map is a text file explained by `tiles.json`; the server sends rows, legend and regions in `welcome.map`, and the client draws tiles by name. At startup, every monster and NPC must be reachable from the start. Regions are named rectangles (first match wins), shown as a banner on entry; the simulation doesn't use them. New tile = one line in `tiles.json` + a case in `map_view.gd`.
 - **Taunt (`threat.go`):** `taunt` abilities raise the caster's threat to the monster's current maximum and switch its target immediately; with a `taunt` effect (3s for the warrior) nobody can pull until it expires, though threat keeps accumulating; afterwards others need > 110%. Pulls idle monsters; refused (`invalid_target`) on evading ones.
 - **Telegraphed Attacks (`telegraph.go`):** `slam` locks a circle on the target's position, roots the monster for `castTime`, then hits every player whose centre is inside at impact (walls don't block it). Cancelled by stun, death or evade; never started on a stunned target. The wind-up is part of `state` (`monsters[].cast`), not an event, so it needs no "cancelled" message; `monster_ability` (kind `slam`) is sent at impact. Alpha Wolf uses Crushing Slam.
 - **Quests & NPCs (`quests.go`):** NPCs (from `zone1.json`) offer quests from `quests.json`. A player stores only active quests (kill counters per objective) and done quests; the status (`locked`/`available`/`active`/`ready`/`done`) is **derived** each time. `kill` objectives count kills credited like XP (attackers + party members within 30 tiles, via `rewardKill` → `creditKill`); `collect` objectives are derived from the bag (equipped items don't count) and their items are taken on turn-in. Accept/turn-in require standing within `QuestRange` (3 tiles) of the giver. `CompleteQuest` validates everything (incl. bag space for rewards) before changing anything. Quest chains via `requires`, gating via `minLevel` (a level-up refreshes the log). `AbandonQuest` works anywhere: kill progress is lost, collected items stay, the quest becomes available again. `quest` slot items can't be used. Client: `!`/`?` markers over NPCs, dialog with Accept/Complete/Abandon, tracker with live progress and Abandon (confirmation popup), notices from diffing the quest log.
@@ -232,7 +236,7 @@ A refused `join` closes the WebSocket with a reason: `already_online`, `unknown_
 
 | Type | Key Fields | Delivery |
 |---|---|---|
-| `welcome` | `id`, `tickRate`, `map: {width, height, walls}`, `abilities: [{id, name, kind, manaCost, cooldown, range, power, effect?: {kind, duration, magnitude}}]`, `npcs?: [{id, name, x, y}]` | Joining client only |
+| `welcome` | `id`, `tickRate`, `map: {width, height, tiles: [row], legend: {char: {name, blocked?}}, regions?}`, `abilities: [{id, name, kind, manaCost, cooldown, range, power, effect?: {kind, duration, magnitude}}]`, `npcs?: [{id, name, x, y}]` | Joining client only |
 | `quests` | `quests: [{id, name, description, giver, status (available/active/ready), objectives: [{kind, target, name, count, progress}], rewardXp, rewardItems?: [item]}]` | Owner only (on join and on change) |
 | `quest_completed` | `quest`, `name`, `xp` | Owner only |
 | `inventory` | `bag: [item]`, `equipment: {slot: item}`, `bagSize`; item = `{id, name, slot, attack?, bonusHp?, bonusMana?, heal?, restoreMana?}` | Owner only (on join and on change) |
@@ -266,7 +270,8 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
 - **`monsters.json`**: `map[kind]MonsterTemplate`
   - Required: `maxHp > 0`, `speed > 0`. Fields: `name`, `maxHp`, `speed`, `biteDamage`, `biteRange`, `biteCooldown`, `leashRadius`, `xp`, `respawnDelay`.
   - Optional: `elite` (bool), `loot: [{item, chance in (0,1]}]`, `abilities: [{id, name, kind: "howl"|"charge"|"slam", cooldown >= 0, range > 0, minRange (charge, < range), power (charge, slam), castTime > 0 and radius > 0 (slam), target? (slam: "random"), effect?}]`, `boss` (bool), `phases: [{name, belowHp in (0,1) strictly decreasing, speed?, biteDamage?, biteCooldown?, abilities?}]`.
-- **`zone1.json`**: `{ "spawns": [{ "monster": "<key in monsters.json>", "x": float, "y": float }], "npcs": [{ "id", "name", "x", "y" }] }`
+- **`tiles.json`**: `map[character]{name, blocked?}`, single ASCII characters.
+- **`zone1.json`**: `{ "map": "maps/...", "start": {x, y}, "regions"?: [{id, name, subtitle?, x, y, width, height}], "spawns": [{ "monster": "<key in monsters.json>", "x": float, "y": float }], "npcs": [{ "id", "name", "x", "y" }] }`
   - Every `monster` key must exist in `monsters.json`; NPC ids must be unique and non-empty.
 
 ---
@@ -303,7 +308,6 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
 ## 9. Known Limitations & Planned Roadmap
 
 - **Known minor gaps:**
-  - `DefaultZone()` in `internal/world/grid.go` is a hardcoded `64×64` placeholder map.
   - No accounts or passwords: anyone can play a character by typing its name. Fine on a LAN, not on the internet.
   - After a network cut, a character stays "already online" until the ping fails (up to ~15s). Parties are lost on disconnect.
   - No PvP, no monster-on-monster collision.
@@ -311,5 +315,5 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
   - The client's `BASIC_ATTACK` slot hardcodes attack range/cooldown/power (power does not reflect level or gear).
 - **Planned next steps:**
   1. Headless Go bot client (`cmd/bot`) playing scripted scenarios over the real WebSocket protocol for end-to-end / load testing.
-  2. Replace `DefaultZone()` with a real map pipeline (e.g., LDtk JSON) shared between server and Godot client.
+  2. More regions, see `WORLD.md` (story, geography, how to edit the map).
   3. See `BACKLOG.md` for the living list of next features.

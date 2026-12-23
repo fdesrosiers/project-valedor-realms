@@ -23,7 +23,7 @@
     "giver": "elder",
     "requires": "wolf_pelts",
     "minLevel": 3,
-    "description": "An Alpha Wolf leads the pack from its den in the south-east. Put an end to it. Bring friends.",
+    "description": "An Alpha Wolf leads the pack from a clearing in the south-east of Greywood. Put an end to it. Bring friends.",
     "objectives": [
       { "kind": "kill", "target": "alpha_wolf", "count": 1 }
     ],
@@ -34,7 +34,7 @@
     "giver": "elder",
     "requires": "alpha_hunt",
     "minLevel": 4,
-    "description": "The Alpha was only guarding the way. Fenrir himself sleeps in the far south-west. Hold his gaze, watch the ground, and never face him alone.",
+    "description": "The old Valedors chained the wolf-god under five Moon Seals. The first one, in the south-west, is cracking, and Fenrir's shadow has slipped out. Hold his gaze, watch the ground, and never face him alone.",
     "objectives": [
       { "kind": "kill", "target": "fenrir", "count": 1 }
     ],

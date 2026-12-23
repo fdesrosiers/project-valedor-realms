@@ -31,7 +31,8 @@ const validItems = `{
   "sword":  {"name": "Rusty Sword", "slot": "weapon", "attack": 3}
 }`
 
-const validZone = `{"spawns": [{"monster": "wolf", "x": 36.5, "y": 32.5}],
+const validZone = `{"map": "maps/test.txt", "start": {"x": 1.5, "y": 1.5},
+  "spawns": [{"monster": "wolf", "x": 36.5, "y": 32.5}],
   "npcs": [{"id": "elder", "name": "Elder Maren", "x": 30.5, "y": 30.5}]}`
 
 const validQuests = `{
@@ -50,6 +51,8 @@ func validFiles() fstest.MapFS {
 		"items.json":    {Data: []byte(validItems)},
 		"zone1.json":    {Data: []byte(validZone)},
 		"quests.json":   {Data: []byte(validQuests)},
+		"tiles.json":    {Data: []byte(testTiles)},
+		"maps/test.txt": {Data: []byte(strings.Repeat(strings.Repeat(".", 40)+"\n", 40))},
 	}
 }
 

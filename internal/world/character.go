@@ -115,8 +115,11 @@ func (w *World) Restore(id EntityID, name, classID string, c Character) (dropped
 	w.recalcStats(p) // level and gear are in place: compute max HP and mana
 	p.HP = min(max(1, c.HP), p.MaxHP)
 	p.Mana = min(max(0, c.Mana), float64(p.MaxMana))
-	if w.canOccupy(c.Pos) {
-		p.Pos = c.Pos // otherwise stay at the spawn point
+	// The map may have changed too: the old position can now be inside a tree, or
+	// in a clearing with no way out. Then the player starts at the spawn point.
+	_, reachable := w.grid.FindPath(tileOf(w.spawn), tileOf(c.Pos), w.grid.Width*w.grid.Height)
+	if reachable && w.canOccupy(c.Pos) {
+		p.Pos = c.Pos
 	}
 	return dropped, nil
 }

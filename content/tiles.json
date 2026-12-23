@@ -1,0 +1,18 @@
+{
+  ".": { "name": "grass" },
+  ":": { "name": "flowers" },
+  "d": { "name": "forest_floor" },
+  ",": { "name": "path" },
+  "=": { "name": "bridge" },
+  "s": { "name": "ruin_floor" },
+
+  "T": { "name": "tree",       "blocked": true },
+  "o": { "name": "rock",       "blocked": true },
+  "~": { "name": "water",      "blocked": true },
+  "^": { "name": "cliff",      "blocked": true },
+  "H": { "name": "house",      "blocked": true },
+  "f": { "name": "fence",      "blocked": true },
+  "C": { "name": "campfire",   "blocked": true },
+  "#": { "name": "ruin_wall",  "blocked": true },
+  "M": { "name": "moon_seal",  "blocked": true }
+}

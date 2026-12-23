@@ -23,7 +23,7 @@ const (
 	// out of date, which the line-of-sight shortcut covers once close.
 	RepathInterval = 0.4
 	// PathSearchLimit caps how many tiles one search may expand
-	// (DefaultZone is 64x64 = 4096 tiles). Beyond that, "unreachable".
+	// (the real map has more than 9000). Beyond that, "unreachable".
 	PathSearchLimit = 1500
 	// waypointReached is how close a monster must get to a waypoint's centre
 	// before heading for the next one.

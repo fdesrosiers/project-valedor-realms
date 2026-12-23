@@ -87,7 +87,7 @@ Client → Server messages use an envelope `{"type": "...", "data": {...}}`; Ser
 | C→S | `{"type":"cast","data":{"ability":"fireball","target":"m1"}}` (`target`: monster for damage, player or empty for heal) |
 | C→S | `{"type":"party_invite","data":{"target":"p2"}}`, `{"type":"party_accept"}`, `{"type":"party_decline"}`, `{"type":"party_leave"}` |
 | C→S | `{"type":"pickup","data":{"loot":"l3"}}`, `{"type":"use_item","data":{"index":0}}`, `{"type":"unequip","data":{"slot":"weapon"}}` |
-| S→C | `{"type":"welcome","id":"p1","tickRate":20,"map":{"width":64,"height":64,"walls":[[0,0],...]},"abilities":[...]}` |
+| S→C | `{"type":"welcome","id":"p1","tickRate":20,"map":{"width":64,"height":64,"tiles":["^^^..."],"legend":{"^":{"name":"cliff","blocked":true}}},"abilities":[...]}` |
 | S→C | `{"type":"state","tick":42,"players":[{"id":"p1","name":"Papa","color":"#e6194b","class":"warrior","x":32.5,"y":32.5,"hp":120,"maxHp":120,"mana":50,"maxMana":50,"level":1,"xp":0,"xpNext":100,"cooldowns":{"fireball":2.1}}],"monsters":[...]}` (every tick) |
 | S→C | `{"type":"player_joined","id":"p2","name":"Fiston"}` / `{"type":"player_left","id":"p2","name":"Fiston"}` |
 | S→C | `{"type":"damage","source":"p1","target":"m1","amount":10,"killed":false}` |
@@ -107,4 +107,4 @@ Units are tiles; the client multiplies by 32 px.
 ## Next steps
 
 1. Headless Go bot client that plays scripted scenarios over the real protocol.
-2. Replace `DefaultZone()` with an LDtk map shared by the server and the client.
+2. More regions: see `WORLD.md`.

@@ -34,10 +34,11 @@ Status legend: 🟢 in progress · ⚪ todo · ✅ done
   and replays unconfirmed inputs when an authoritative snapshot arrives.
 - **Why:** removes the round-trip latency feel on movement. The classic netcode lesson.
 
-### ⚪ 4. Real map pipeline (LDtk or Tiled)
-- Replace the hardcoded `DefaultZone()` with a hand-drawn map loaded by both the
-  server (collision) and the Godot client (tiles/visuals). Opens the door to
-  multiple zones.
+### 🟢 4. World & UI (story and regions in WORLD.md)
+- ✅ Real map from a text file, named regions, Maren's Rest and Greywood (2026-12-22)
+- ⚪ UI pass: minimap, target frame, action bar icons, one visual style
+- ⚪ Drowned Fen: mud, new monsters and quests, repair the bridge
+- ⚪ Sprites instead of coloured squares
 - **Why:** biggest visual upgrade; makes the world feel like a place.
 
 ---

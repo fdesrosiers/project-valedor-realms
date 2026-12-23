@@ -66,6 +66,9 @@ func TestJoin_SendsWelcomeWithIDAndMap(t *testing.T) {
 	if msg.Map.Width != 10 || msg.Map.Height != 3 {
 		t.Errorf("map size = %dx%d, want 10x3", msg.Map.Width, msg.Map.Height)
 	}
+	if len(msg.Map.Tiles) != 3 || !msg.Map.Legend["#"].Blocked || msg.Map.Legend["."].Blocked {
+		t.Errorf("tiles = %q, legend = %+v", msg.Map.Tiles, msg.Map.Legend)
+	}
 }
 
 func TestJoin_EmptyName_GetsDefaultName(t *testing.T) {

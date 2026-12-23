@@ -100,10 +100,31 @@ type PlayerEvent struct {
 	Name string `json:"name,omitempty"`
 }
 
+// MapInfo is the terrain. Tiles has one string per row and one character per
+// tile; Legend says what each character is. Clients use it to draw the map and
+// to predict collisions.
 type MapInfo struct {
-	Width  int      `json:"width"`
-	Height int      `json:"height"`
-	Walls  [][2]int `json:"walls"`
+	Width   int                 `json:"width"`
+	Height  int                 `json:"height"`
+	Tiles   []string            `json:"tiles"`
+	Legend  map[string]TileInfo `json:"legend"`
+	Regions []RegionInfo        `json:"regions,omitempty"`
+}
+
+type TileInfo struct {
+	Name    string `json:"name"`
+	Blocked bool   `json:"blocked,omitempty"`
+}
+
+// RegionInfo is a named rectangle. When several match, the first one wins.
+type RegionInfo struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Subtitle string  `json:"subtitle,omitempty"`
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+	Width    float64 `json:"width"`
+	Height   float64 `json:"height"`
 }
 
 type State struct {

@@ -128,6 +128,7 @@ type World struct {
 	nextColor  int
 	nextMonID  int
 	nextLootID int
+	regions    []Region
 }
 
 func New(grid *Grid, spawn Vec2) *World {
@@ -150,6 +151,12 @@ func New(grid *Grid, spawn Vec2) *World {
 }
 
 func (w *World) Grid() *Grid { return w.grid }
+
+// AddRegion names a part of the map.
+func (w *World) AddRegion(r Region) { w.regions = append(w.regions, r) }
+
+// Regions lists the named parts of the map, most specific first.
+func (w *World) Regions() []Region { return w.regions }
 
 // Join adds a player at the spawn point with the default class.
 func (w *World) Join(id EntityID, name string) (*Player, error) {

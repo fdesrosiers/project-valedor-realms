@@ -54,6 +54,11 @@ var equip_box: VBoxContainer
 var bag_grid: GridContainer
 var bag_title: Label
 
+var region_box: VBoxContainer
+var region_title: Label
+var region_subtitle: Label
+var region_tween: Tween
+
 var boss_panel: PanelContainer
 var boss_label: Label
 var boss_bar: ProgressBar
@@ -101,6 +106,7 @@ func _ready() -> void:
 	_build_party_panel()
 	_build_invite_panel()
 	_build_inventory_panel()
+	_build_region_banner()
 	_build_boss_bar()
 	_build_quest_tracker()
 	_build_quest_dialog()
@@ -476,6 +482,40 @@ func _item_tooltip(item: Dictionary) -> String:
 
 
 # --- Quests: tracker (top right) and NPC dialog (center) ------------------
+
+func _build_region_banner() -> void:
+	region_box = VBoxContainer.new()
+	region_box.position = Vector2(240, 120)
+	region_box.custom_minimum_size = Vector2(800, 0)
+	region_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	region_box.modulate.a = 0.0
+	add_child(region_box)
+	region_title = _banner_line(44, GOLD_TEXT)
+	region_subtitle = _banner_line(18, Color("#dbe7ff"))
+
+
+func _banner_line(font_size: int, color: Color) -> Label:
+	var label := _label("", color)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	label.add_theme_constant_override("outline_size", 8)
+	region_box.add_child(label)
+	return label
+
+
+## Shows the name of the place we just entered, then fades it out.
+func show_region(title: String, subtitle: String) -> void:
+	region_title.text = title
+	region_subtitle.text = subtitle
+	if region_tween != null:
+		region_tween.kill()   # entered another place before the last one faded
+	region_tween = create_tween()
+	region_tween.tween_property(region_box, "modulate:a", 1.0, 0.6)
+	region_tween.tween_interval(2.5)
+	region_tween.tween_property(region_box, "modulate:a", 0.0, 1.2)
+
 
 func _build_boss_bar() -> void:
 	boss_panel = PanelContainer.new()

@@ -118,10 +118,44 @@ type NPCSpawn struct {
 	Y    float64 `json:"y"`
 }
 
+// Point is a position in tiles.
+type Point struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// RegionTemplate is a named rectangle of the map. The first match wins.
+type RegionTemplate struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Subtitle string  `json:"subtitle,omitempty"`
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+	Width    float64 `json:"width"`
+	Height   float64 `json:"height"`
+}
+
+// Region converts a template into the world's region.
+func (r RegionTemplate) Region() world.Region {
+	return world.Region{
+		ID: r.ID, Name: r.Name, Subtitle: r.Subtitle,
+		Pos: world.Vec2{X: r.X, Y: r.Y}, Size: world.Vec2{X: r.Width, Y: r.Height},
+	}
+}
+
+// TileTemplate explains one character of the map files.
+type TileTemplate struct {
+	Name    string `json:"name"`
+	Blocked bool   `json:"blocked,omitempty"`
+}
+
 // Zone is the content of one zone file.
 type Zone struct {
-	Spawns []Spawn    `json:"spawns"`
-	NPCs   []NPCSpawn `json:"npcs,omitempty"`
+	Map     string           `json:"map"`   // text file with one character per tile, see tiles.json
+	Start   Point            `json:"start"` // where players appear
+	Regions []RegionTemplate `json:"regions,omitempty"`
+	Spawns  []Spawn          `json:"spawns"`
+	NPCs    []NPCSpawn       `json:"npcs,omitempty"`
 }
 
 // QuestTemplate describes one quest, as written in quests.json.
@@ -154,11 +188,13 @@ type Content struct {
 	Classes  map[string]ClassTemplate   // key = class id, e.g. "warrior"
 	Items    map[string]ItemTemplate    // key = item id, e.g. "rusty_sword"
 	Quests   map[string]QuestTemplate   // key = quest id, e.g. "wolf_cull"
+	Tiles    map[string]TileTemplate    // key = character in the map file, e.g. "T"
 	Zone     Zone
+	Grid     *world.Grid // built from Tiles and Zone.Map
 }
 
-// Load reads monsters.json, classes.json, items.json, quests.json and
-// zone1.json from fsys and validates them.
+// Load reads monsters.json, classes.json, items.json, quests.json, tiles.json,
+// zone1.json and the map it names from fsys and validates them.
 // Taking an fs.FS (not a path) lets tests use an in-memory file system.
 func Load(fsys fs.FS) (*Content, error) {
 	c := &Content{}
@@ -174,10 +210,21 @@ func Load(fsys fs.FS) (*Content, error) {
 	if err := readJSON(fsys, "quests.json", &c.Quests); err != nil {
 		return nil, err
 	}
+	if err := readJSON(fsys, "tiles.json", &c.Tiles); err != nil {
+		return nil, err
+	}
 	if err := readJSON(fsys, "zone1.json", &c.Zone); err != nil {
 		return nil, err
 	}
 	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	grid, err := loadMap(fsys, c.Zone.Map, c.Tiles)
+	if err != nil {
+		return nil, err
+	}
+	c.Grid = grid
+	if err := c.validatePlaces(); err != nil {
 		return nil, err
 	}
 	return c, nil

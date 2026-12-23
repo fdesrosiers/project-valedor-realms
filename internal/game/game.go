@@ -419,13 +419,26 @@ func castInfo(c *world.CastState) *protocol.CastInfo {
 	}
 }
 
-func (g *Game) welcome(id world.EntityID) []byte {
-	grid := g.world.Grid()
-	walls := grid.Walls()
-	info := protocol.MapInfo{Width: grid.Width, Height: grid.Height, Walls: make([][2]int, len(walls))}
-	for i, t := range walls {
-		info.Walls[i] = [2]int{t.X, t.Y}
+func mapInfo(w *world.World) protocol.MapInfo {
+	grid := w.Grid()
+	info := protocol.MapInfo{
+		Width: grid.Width, Height: grid.Height, Tiles: grid.Rows,
+		Legend: make(map[string]protocol.TileInfo, len(grid.Legend)),
 	}
+	for char, kind := range grid.Legend {
+		info.Legend[string(rune(char))] = protocol.TileInfo{Name: kind.Name, Blocked: kind.Blocked}
+	}
+	for _, r := range w.Regions() {
+		info.Regions = append(info.Regions, protocol.RegionInfo{
+			ID: r.ID, Name: r.Name, Subtitle: r.Subtitle,
+			X: r.Pos.X, Y: r.Pos.Y, Width: r.Size.X, Height: r.Size.Y,
+		})
+	}
+	return info
+}
+
+func (g *Game) welcome(id world.EntityID) []byte {
+	info := mapInfo(g.world)
 	rawAbilities := g.world.PlayerAbilities(id)
 	var abilities []protocol.AbilityInfo
 	if len(rawAbilities) > 0 {
