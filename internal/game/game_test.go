@@ -107,7 +107,7 @@ func TestInput_PlayerMovesOnNextStep(t *testing.T) {
 	g := newTestGame(t)
 	client := &fakeSender{}
 	id := join(g, "Papa", client)
-	g.handle(inputCmd{id: id, dx: 1, dy: 0})
+	g.handle(inputCmd{id: id, seq: 7, dx: 1, dy: 0})
 
 	// Act
 	g.step()
@@ -117,6 +117,9 @@ func TestInput_PlayerMovesOnNextStep(t *testing.T) {
 	client.last(t, &msg)
 	if msg.Players[0].X <= 1.5 {
 		t.Errorf("x = %.3f, expected player to move right", msg.Players[0].X)
+	}
+	if msg.Players[0].InputSeq != 7 {
+		t.Errorf("inputSeq = %d, want 7", msg.Players[0].InputSeq)
 	}
 }
 

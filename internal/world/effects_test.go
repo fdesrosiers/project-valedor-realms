@@ -176,7 +176,7 @@ func TestStun_PlayerCannotMoveAttackOrCast(t *testing.T) {
 	w.JoinAs("p1", "Papa", "mage")
 	wolf := w.SpawnMonster("wolf", "Wolf", Vec2{2.5, 1.5}, 200)
 	w.applyEffect(&w.players["p1"].Entity, "charge", EffectSpec{Kind: EffectStun, Duration: 1}, wolf)
-	w.SetInput("p1", Vec2{X: 1})
+	w.QueueInput("p1", 1, Vec2{X: 1})
 
 	// Act
 	errAttack := w.Attack("p1", wolf)

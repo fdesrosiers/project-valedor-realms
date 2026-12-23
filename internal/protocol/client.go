@@ -11,7 +11,7 @@ import (
 // Every message is wrapped in an envelope:
 //
 //	{"type":"join","data":{"name":"Papa"}}
-//	{"type":"input","data":{"dx":1,"dy":0}}
+//	{"type":"input","data":{"seq":7,"dx":1,"dy":0}}
 //
 // To add a command: write its struct, then add one line to the registry.
 
@@ -43,10 +43,13 @@ type Join struct {
 	Class string `json:"class"` // "warrior", "mage"; empty = default class
 }
 
-// Input is the movement intent, sent when the direction changes.
+// Input asks to move one simulation step in a direction. The client sends one
+// per step while moving, and nothing when standing still. Seq grows by one each
+// time; the server echoes the last one it applied in PlayerState.InputSeq.
 type Input struct {
-	DX float64 `json:"dx"`
-	DY float64 `json:"dy"`
+	Seq uint64  `json:"seq"`
+	DX  float64 `json:"dx"`
+	DY  float64 `json:"dy"`
 }
 
 // PartyInvite asks to invite another player (by ID) to your party.

@@ -1,6 +1,9 @@
 extends Node2D
 ## Client: connects, sends intent (keys, clicks), draws the server's state.
 ## The server is the authority; we only render, smooth and forward input.
+const Movement = preload("res://movement.gd")
+const Prediction = preload("res://prediction.gd")
+
 @onready var hud = $HUD
 @onready var camera: Camera2D = $Camera2D
 
@@ -10,8 +13,10 @@ const MONSTER_COLOR := Color("#8b1a1a")
 const GOLD := Color("#facc15")
 const FLOAT_DURATION := 1.0 # seconds a floating text stays visible
 const CLICK_RADIUS := 0.6   # tiles: how close a click must be to select something
+const BOSS_BAR_RANGE := 14.0 # tiles: show a boss's health bar this close
 const QUEST_RANGE := 3.0    # tiles: same as the server's QuestRange (UX only, the server checks)
 const NPC_COLOR := Color("#c4b5fd")
+const MAX_INPUT_BURST := 5  # same as the server's MaxInputBurst
 @export var server_url := "ws://localhost:8080/ws"
 @export var player_name := ""   # empty = server picks "Hero N"
 @export_enum("warrior", "mage") var player_class: String = "warrior"
@@ -25,7 +30,17 @@ var walls: Array = []
 var players := {}           # id -> {name, pos, target, hp, effects, ...}
 var monsters := {}
 var loot := {}              # id -> {name, pos}
-var last_input := Vector2.ZERO
+var step_time := 0.05       # seconds per simulation step, from the server's tick rate
+var step_clock := 0.0       # time saved up toward the next input
+var input_seq := 0          # number of the last input sent
+var prediction: Prediction  # our own player's predicted position, see prediction.gd
+
+# Tools to see (and feel) how prediction works
+var show_net_debug := false # F3: ghost at the server's position, and the numbers
+var use_prediction := true  # F2: turn it off to compare
+var fake_lag_ms := 0        # F4: extra round-trip delay, half on the way in, half out
+var delayed_out: Array = [] # [{at, text}], oldest first
+var delayed_in: Array = []
 var target_id := ""         # selected monster OR player ("" = none)
 var party_leader := ""
 var party_members: Array = []   # player ids, me included; empty = no party
@@ -140,8 +155,10 @@ func _process(delta: float) -> void:
 				_send("join", {"name": player_name, "class": player_class})
 				joined = true
 			while ws.get_available_packet_count() > 0:
-				_handle(ws.get_packet().get_string_from_utf8())
-			_send_input()
+				_receive(ws.get_packet().get_string_from_utf8())
+			_release_delayed_messages()
+			if my_id != "":
+				_send_inputs(delta)
 		WebSocketPeer.STATE_CLOSED:
 			push_warning("Disconnected (%d) %s" % [ws.get_close_code(), ws.get_close_reason()])
 			if my_id == "":   # never got in: back to the picker, with the reason
@@ -159,6 +176,9 @@ func _process(delta: float) -> void:
 	for store in [players, monsters]:
 		for id in store:
 			store[id].pos = store[id].pos.lerp(store[id].target, t)
+	# Our own player doesn't wait for snapshots: draw the predicted position.
+	if use_prediction and prediction != null and prediction.ready and players.has(my_id):
+		players[my_id].pos = prediction.display(step_clock / step_time, delta)
 
 	# Same idea for danger zones: keep filling them between two snapshots.
 	for id in monsters:
@@ -188,20 +208,57 @@ func _process(delta: float) -> void:
 		if talking_to != "" and me.pos.distance_to(npcs[talking_to].pos) > QUEST_RANGE + 1.0:
 			_close_quest_dialog()
 	hud.set_party(_party_rows())
+	hud.set_boss(_nearby_boss())
 	queue_redraw()
 
 
-func _send_input() -> void:
-	var dir := Vector2(
+## One numbered input per simulation step while a key is held, nothing when
+## standing still. The screen runs at 60+ fps but the simulation at 20 steps/s,
+## so we save up frame time and send an input each time a full step is reached.
+func _send_inputs(delta: float) -> void:
+	var dir := _read_direction()
+	step_clock += delta
+	if dir == Vector2.ZERO:
+		# Keep one step ready, so the first key press is sent immediately.
+		step_clock = minf(step_clock, step_time)
+		return
+	step_clock = minf(step_clock, step_time * MAX_INPUT_BURST)   # after a freeze
+	while step_clock >= step_time:
+		step_clock -= step_time
+		input_seq += 1
+		_send("input", {"seq": input_seq, "dx": dir.x, "dy": dir.y})
+		prediction.apply_input(input_seq, dir)   # move now, the server will confirm
+
+
+func _read_direction() -> Vector2:
+	return Vector2(
 		float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
 		float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)))
-	if dir != last_input:   # only send when intent changes
-		last_input = dir
-		_send("input", {"dx": dir.x, "dy": dir.y})
 
 
 func _send(type: String, data: Dictionary = {}) -> void:
-	ws.send_text(JSON.stringify({"type": type, "data": data}))
+	var text := JSON.stringify({"type": type, "data": data})
+	if fake_lag_ms == 0 and delayed_out.is_empty():
+		ws.send_text(text)
+	else:
+		delayed_out.append({"at": Time.get_ticks_msec() + fake_lag_ms / 2.0, "text": text})
+
+
+func _receive(text: String) -> void:
+	if fake_lag_ms == 0 and delayed_in.is_empty():
+		_handle(text)
+	else:
+		delayed_in.append({"at": Time.get_ticks_msec() + fake_lag_ms / 2.0, "text": text})
+
+
+## Fake lag: messages wait in line until their time comes. Always from the front
+## of the line, so they keep their order, like on a real connection.
+func _release_delayed_messages() -> void:
+	var now := Time.get_ticks_msec()
+	while not delayed_in.is_empty() and delayed_in[0].at <= now:
+		_handle(delayed_in.pop_front().text)
+	while not delayed_out.is_empty() and delayed_out[0].at <= now:
+		ws.send_text(delayed_out.pop_front().text)
 
 
 func _handle(text: String) -> void:
@@ -211,8 +268,10 @@ func _handle(text: String) -> void:
 	match msg.get("type"):
 		"welcome":
 			my_id = msg.id
+			step_time = 1.0 / float(msg.tickRate)
 			map_size = Vector2i(int(msg.map.width), int(msg.map.height))
 			walls = msg.map.walls
+			prediction = Prediction.new(Movement.new(map_size.x, map_size.y, walls), step_time)
 			abilities = [BASIC_ATTACK]
 			for ab in msg.get("abilities", []):
 				abilities.append(ab)
@@ -226,6 +285,9 @@ func _handle(text: String) -> void:
 			hud.show_notice("%s has left" % msg.name)
 		"state":
 			_sync(players, msg.players)
+			for p in msg.players:
+				if p.id == my_id:   # raw numbers, not a Vector2: see movement.gd
+					prediction.reconcile(p.x, p.y, int(p.get("inputSeq", 0)), p.speed)
 			_sync(monsters, msg.get("monsters", []), MONSTER_COLOR)
 			_sync_loot(msg.get("loot", []))
 		"damage":
@@ -395,7 +457,13 @@ func _sync(store: Dictionary, list: Array, default_color: Color = Color.WHITE) -
 		e.cooldowns = s.get("cooldowns", {})
 		e.aggro = str(s.get("target", ""))     # monsters only: the player it is chasing
 		e.effects = s.get("effects", [])       # [{id, kind, remaining}]
+		e.input_seq = int(s.get("inputSeq", 0))   # players only: last input included in x, y
 		e.elite = bool(s.get("elite", false))  # monsters only
+		var phase := str(s.get("phase", ""))   # monsters only: "" = the normal phase
+		if phase != "" and e.get("phase", phase) != phase:
+			hud.show_notice("%s: %s!" % [e.name, phase], Color.RED)
+		e.phase = phase
+		e.boss = bool(s.get("boss", false))    # monsters only
 		e.cast = s.get("cast")                 # monsters only: wind-up in progress, or null
 		e.color = Color(s.color) if s.has("color") else default_color
 	for id in store.keys():
@@ -418,6 +486,20 @@ func _party_rows() -> Array:
 			continue
 		rows.append({"name": p.name, "hp": p.hp, "max_hp": p.max_hp, "leader": id == party_leader, "me": id == my_id})
 	return rows
+
+
+## The closest boss worth a big health bar, or {} if there is none around.
+func _nearby_boss() -> Dictionary:
+	var found := {}
+	if not players.has(my_id):
+		return found
+	var closest := BOSS_BAR_RANGE
+	for id in monsters:
+		var distance: float = monsters[id].pos.distance_to(players[my_id].pos)
+		if monsters[id].boss and distance <= closest:
+			closest = distance
+			found = monsters[id]
+	return found
 
 
 # --- Drawing -------------------------------------------------------------
@@ -448,6 +530,8 @@ func _draw() -> void:
 			_draw_outline(players[id], Color("#4ade80"))
 	for fx in effects:
 		_draw_effect(fx)
+	if show_net_debug and players.has(my_id):
+		_draw_net_debug(players[my_id])
 	for f in floaters:
 		var t: float = f.age / FLOAT_DURATION
 		var pos: Vector2 = f.pos * TILE + Vector2(-6, -24 - t * 30)
@@ -468,8 +552,25 @@ func _draw_danger_zone(cast: Dictionary) -> void:
 	draw_string(ThemeDB.fallback_font, center + Vector2(-radius, -radius - 6), str(cast.name), HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 14, Color("#fca5a5"))
 
 
+## F3: the ghost is where the server last said we were. It trails behind while we
+## walk: that is delay, not a mistake. The real error is measured after replaying.
+func _draw_net_debug(me: Dictionary) -> void:
+	var size := _entity_size(me)
+	draw_rect(Rect2(me.target * TILE - size / 2, size), Color(0, 1, 1, 0.25))
+	draw_rect(Rect2(me.target * TILE - size / 2, size), Color.CYAN, false, 1.0)
+	var lines := [
+		"sent %d · confirmed %d · in flight %d" % [input_seq, me.input_seq, prediction.pending.size()],
+		"real error %.2f · worst %.2f" % [prediction.last_error, prediction.worst_error],
+		"prediction %s (F2) · fake lag %d ms (F4)" % ["on" if use_prediction else "off", fake_lag_ms],
+	]
+	for i in lines.size():
+		draw_string(ThemeDB.fallback_font, me.pos * TILE + Vector2(-110, 40 + i * 15), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.CYAN)
+
+
 func _entity_size(e: Dictionary) -> Vector2:
 	# Elites are drawn bigger (their hitbox on the server is the same).
+	if e.get("boss", false):
+		return Vector2(1.7, 1.7) * TILE
 	return Vector2(1.1, 1.1) * TILE if e.get("elite", false) else Vector2(0.8, 0.8) * TILE
 
 
@@ -479,7 +580,8 @@ func _draw_entity(e: Dictionary, outline: bool) -> void:
 	draw_rect(Rect2(top_left, size), e.color)
 	_draw_status(e, top_left, size)
 	if e.get("elite", false):
-		draw_rect(Rect2(top_left, size), GOLD, false, 2.0)
+		var enraged: bool = e.get("phase", "") != ""
+		draw_rect(Rect2(top_left, size), Color.RED if enraged else GOLD, false, 4.0 if enraged else 2.0)
 	if outline:
 		draw_rect(Rect2(top_left, size), Color.WHITE, false, 2.0)
 	_draw_health_bar(top_left, size.x, e.hp, e.max_hp)
@@ -488,7 +590,7 @@ func _draw_entity(e: Dictionary, outline: bool) -> void:
 		label += " (%d)" % e.level
 	var label_color := Color.WHITE
 	if e.get("elite", false):
-		label = "Elite " + label
+		label = ("Boss " if e.get("boss", false) else "Elite ") + label
 		label_color = GOLD
 	elif party_members.has(e.id) and e.id != my_id:
 		label_color = Color("#86efac")   # party members' names in green
@@ -601,6 +703,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_N:
 				if invite_from != "":
 					_answer_invite(false)
+			KEY_F2:
+				use_prediction = not use_prediction
+				hud.show_notice("Prediction %s" % ("on" if use_prediction else "off"))
+			KEY_F4:
+				fake_lag_ms = (fake_lag_ms + 100) % 400
+				hud.show_notice("Fake lag: %d ms" % fake_lag_ms)
+			KEY_F3:
+				show_net_debug = not show_net_debug
 			KEY_ESCAPE:
 				if talking_to != "":
 					_close_quest_dialog()
@@ -628,7 +738,9 @@ func _click(at: Vector2) -> void:
 
 func _closest(store: Dictionary, at: Vector2) -> String:
 	for id in store:
-		if store[id].pos.distance_to(at) <= CLICK_RADIUS:
+		# A boss is drawn bigger, so it is easier to click.
+		var radius := 1.0 if store[id].get("boss", false) else CLICK_RADIUS
+		if store[id].pos.distance_to(at) <= radius:
 			return id
 	return ""
 

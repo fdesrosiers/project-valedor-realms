@@ -21,9 +21,7 @@ Status legend: 🟢 in progress · ⚪ todo · ✅ done
   existing domain events (`DamageDealt{killed}`, `ItemLooted`, `LeveledUp`), so
   it teaches event-driven design without touching combat code.
 
-### 🟢 2. Boss with telegraphed attacks
-- ✅ Warrior **Taunt** and the telegraphed **slam** (on the Alpha Wolf for now), 2026-12-22
-- ⚪ Remaining: the boss itself (content, enrage phase below 30% HP, loot, final quest)
+### ✅ 2. Boss with telegraphed attacks (shipped 2026-12-22: Fenrir)
 - A boss with phases (e.g. enrage below 30% HP) and ground "danger zones" that
   fill up for ~1.5s before a heavy hit lands on everyone standing inside.
 - Pairs well with a **Taunt** ability (warrior) to make the tank/healer/dps roles real.
@@ -31,7 +29,7 @@ Status legend: 🟢 in progress · ⚪ todo · ✅ done
 - **Why:** today combat is stand-and-press-buttons; dodging makes movement a skill
   and forces party coordination. Teaches timed state machines in a deterministic sim.
 
-### ⚪ 3. Client-side prediction & reconciliation
+### ✅ 3. Client-side prediction & reconciliation (shipped 2026-12-22)
 - The client moves its own player instantly, tags inputs with sequence numbers,
   and replays unconfirmed inputs when an authoritative snapshot arrives.
 - **Why:** removes the round-trip latency feel on movement. The classic netcode lesson.
@@ -82,5 +80,7 @@ Status legend: 🟢 in progress · ⚪ todo · ✅ done
 - ✅ XP & leveling, classes, mana, abilities, action bar
 - ✅ Status effects, parties & ally heals
 - ✅ Loot, inventory & equipment, elite monsters
+- ✅ Boss: Fenrir (phases as data, random-target slam, final quest, boss health bar), Taunt
+- ✅ Client-side prediction & reconciliation (own movement), with debug tools F2/F3/F4
 - ✅ Persistence: characters saved as JSON files (2026-12-22), join refusals with a reason
 - ✅ Quests & NPC quest-giver (kill/collect objectives, chains, level gates, tracker + dialog)

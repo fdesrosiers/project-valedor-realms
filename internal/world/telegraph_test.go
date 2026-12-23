@@ -58,10 +58,10 @@ func TestSlam_StayingInZone_GetsHitOnce(t *testing.T) {
 func TestSlam_LeavingZone_DodgesIt(t *testing.T) {
 	// Arrange
 	w, _ := newSlamWorld(t)
-	w.SetInput("p1", Vec2{X: -1})
 
 	// Act: run at normal speed, in real 50 ms ticks, past the impact
-	for range 31 {
+	for seq := range uint64(31) {
+		w.QueueInput("p1", seq+1, Vec2{X: -1})
 		w.Tick(0.05)
 	}
 

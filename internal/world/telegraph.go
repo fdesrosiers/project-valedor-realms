@@ -41,19 +41,48 @@ type CastState struct {
 	Duration  float64 // full wind-up, so clients can draw the progress
 }
 
-// startSlam begins a wind-up on the target's current position.
+// startSlam begins a wind-up on a player's current position: the chased one, or
+// a random one if the ability says so.
 func (w *World) startSlam(m *Monster, target *Player, ab MonsterAbility) bool {
+	if ab.Target == TargetRandom {
+		target = w.randomSlamTarget(m, target, ab)
+	}
+	if !w.canSlam(m, target, ab) {
+		return false
+	}
+	m.cast = &monsterCast{ability: ab, center: target.Pos, resolvesAt: w.now + ab.CastTime}
+	return true
+}
+
+// randomSlamTarget picks someone in the fight OTHER than the chased player, who
+// already has the bites to deal with. If nobody else can be aimed at (a solo
+// fight, or everyone out of reach), it falls back on the chased player.
+//
+// Going through sortedPlayers matters: with the same seed, the same index must
+// always give the same player, so the list cannot follow Go's map order.
+func (w *World) randomSlamTarget(m *Monster, chased *Player, ab MonsterAbility) *Player {
+	var others []*Player
+	for _, p := range w.sortedPlayers() {
+		_, inFight := m.threat[p.ID]
+		if inFight && p != chased && w.canSlam(m, p, ab) {
+			others = append(others, p)
+		}
+	}
+	if len(others) == 0 {
+		return chased
+	}
+	return others[w.rng.IntN(len(others))]
+}
+
+// canSlam reports whether a slam may be aimed at a player.
+func (w *World) canSlam(m *Monster, target *Player, ab MonsterAbility) bool {
 	if m.Pos.Dist(target.Pos) > ab.Range || !w.clearLine(m.Pos, target.Pos) {
 		return false
 	}
 	// Fairness: never telegraph at someone who cannot move. Without this, the
 	// Alpha's charge (1s stun) followed by a slam would eat most of the
 	// player's time to react.
-	if target.stunned() {
-		return false
-	}
-	m.cast = &monsterCast{ability: ab, center: target.Pos, resolvesAt: w.now + ab.CastTime}
-	return true
+	return !target.stunned()
 }
 
 // updateCast waits for the end of the wind-up, then lands the hit.

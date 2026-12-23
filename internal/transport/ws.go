@@ -88,7 +88,7 @@ func Handler(g *game.Game) http.HandlerFunc {
 			}
 			switch m := msg.(type) {
 			case *protocol.Input:
-				g.Input(id, m.DX, m.DY)
+				g.Input(id, m.Seq, m.DX, m.DY)
 			case *protocol.Attack:
 				g.Attack(id, world.EntityID(m.Target))
 			case *protocol.Cast:

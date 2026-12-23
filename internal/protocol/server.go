@@ -3,7 +3,7 @@
 // Client -> server messages (client.go) use an envelope:
 //
 //	{"type":"join","data":{"name":"Papa"}}
-//	{"type":"input","data":{"dx":1,"dy":0}}
+//	{"type":"input","data":{"seq":7,"dx":1,"dy":0}}
 //
 // Server -> client messages (this file) are flat:
 //
@@ -139,6 +139,8 @@ type PlayerState struct {
 	XPNext    int                `json:"xpNext"`
 	Cooldowns map[string]float64 `json:"cooldowns,omitempty"`
 	Effects   []ActiveEffect     `json:"effects,omitempty"`
+	InputSeq  uint64             `json:"inputSeq,omitempty"` // last input included in x, y
+	Speed     float64            `json:"speed"`              // tiles/s right now, slows and stuns included
 }
 
 type MonsterState struct {
@@ -153,6 +155,8 @@ type MonsterState struct {
 	Effects []ActiveEffect `json:"effects,omitempty"`
 	Elite   bool           `json:"elite,omitempty"`
 	Cast    *CastInfo      `json:"cast,omitempty"`
+	Boss    bool           `json:"boss,omitempty"`
+	Phase   string         `json:"phase,omitempty"` // "Enraged"; empty in the normal phase
 }
 
 // CastInfo is a telegraphed attack being wound up: a circle on the ground that

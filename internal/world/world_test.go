@@ -78,7 +78,7 @@ func TestTick_PlayerMovesInInputDirection(t *testing.T) {
 		"#........#",
 		"##########")
 	w.Join("p1", "Papa")
-	w.SetInput("p1", Vec2{1, 0})
+	w.QueueInput("p1", 1, Vec2{1, 0})
 
 	// Act
 	w.Tick(0.2) // 5 tiles/s * 0.2s = 1 tile
@@ -109,7 +109,7 @@ func TestTick_PlayerStopsFlushAgainstWall(t *testing.T) {
 		"#...#",
 		"#####")
 	w.Join("p1", "Papa")
-	w.SetInput("p1", Vec2{1, 0})
+	w.QueueInput("p1", 1, Vec2{1, 0})
 
 	// Act
 	w.Tick(10) // would travel 50 tiles without walls
@@ -129,7 +129,7 @@ func TestTick_DiagonalInputIsNotFaster(t *testing.T) {
 		"#........#",
 		"##########")
 	w.Join("p1", "Papa")
-	w.SetInput("p1", Vec2{1, 1})
+	w.QueueInput("p1", 1, Vec2{1, 1})
 
 	// Act
 	w.Tick(0.2)
@@ -147,7 +147,7 @@ func TestTick_PlayerSlidesAlongWall(t *testing.T) {
 		"#........#",
 		"##########")
 	w.Join("p1", "Papa")
-	w.SetInput("p1", Vec2{1, -1})
+	w.QueueInput("p1", 1, Vec2{1, -1})
 
 	// Act
 	w.Tick(0.2)
@@ -176,16 +176,16 @@ func TestLeave_PlayerRemovedFromSnapshot(t *testing.T) {
 	}
 }
 
-func TestSetInput_UnknownPlayer_ReturnsFalse(t *testing.T) {
+func TestQueueInput_UnknownPlayer_ReturnsFalse(t *testing.T) {
 	// Arrange
 	w := newTestWorld(t, "#####", "#...#", "#####")
 
 	// Act
-	ok := w.SetInput("ghost", Vec2{1, 0})
+	ok := w.QueueInput("ghost", 1, Vec2{1, 0})
 
 	// Assert
 	if ok {
-		t.Error("expected SetInput to fail for unknown player")
+		t.Error("expected QueueInput to fail for unknown player")
 	}
 }
 
@@ -209,7 +209,7 @@ func TestTick_FastMovementDoesNotTunnelThroughThinWall(t *testing.T) {
 		"#..#....#",
 		"#########")
 	w.Join("p1", "Papa")
-	w.SetInput("p1", Vec2{1, 0})
+	w.QueueInput("p1", 1, Vec2{1, 0})
 
 	// Act
 	w.Tick(1.0) // 5 tiles in one step: destination is beyond the wall
@@ -226,7 +226,7 @@ func TestTick_MovingLeftStopsFlushAgainstWall(t *testing.T) {
 		"#...#",
 		"#####")
 	w.Join("p1", "Papa")
-	w.SetInput("p1", Vec2{-1, 0})
+	w.QueueInput("p1", 1, Vec2{-1, 0})
 
 	// Act
 	w.Tick(10)

@@ -107,8 +107,10 @@ func TestPersistence_RejoinBeforeSaveIsWritten_GetsLatestProgress(t *testing.T) 
 	store.gate = make(chan struct{})
 	g, stop := runGame(t, store)
 	id := mustJoin(t, g, "Papa")
-	g.Input(id, 1, 0)
-	time.Sleep(200 * time.Millisecond) // walk a little
+	for seq := range uint64(3) {
+		g.Input(id, seq+1, 1, 0)
+	}
+	time.Sleep(300 * time.Millisecond) // time to walk these 3 steps
 	g.Leave(id)
 
 	// Act

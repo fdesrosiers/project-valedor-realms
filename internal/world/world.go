@@ -49,7 +49,10 @@ type Player struct {
 	class          ClassStats
 	Mana           float64
 	MaxMana        int
-	input          Vec2 // desired direction, length <= 1
+	inputs         []moveInput // steps waiting to be applied, oldest first, see movement.go
+	queuedSeq      uint64      // number of the last input received
+	inputSeq       uint64      // number of the last input applied
+	moveCredits    int         // inputs this player may use now
 	nextAttackAt   float64
 	abilityReadyAt map[string]float64
 	Level          int
@@ -78,7 +81,9 @@ type Monster struct {
 	repathAt       float64              // world time of the next allowed path search
 	abilityReadyAt map[string]float64   // elite abilities, see monster_abilities.go
 	cast           *monsterCast         // wind-up in progress, nil most of the time, see telegraph.go
-	stats          MonsterStats
+	base           MonsterStats         // as written in the content, never modified
+	stats          MonsterStats         // in use right now: base + current phase, see phases.go
+	phase          int                  // 0 = normal, n = base.Phases[n-1]
 }
 
 // MonsterStats is everything that makes one kind of monster different from
@@ -97,6 +102,8 @@ type MonsterStats struct {
 	Loot         []LootEntry      // rolled when the monster dies, see items.go
 	Elite        bool             // tougher monster with special abilities
 	Abilities    []MonsterAbility // see monster_abilities.go
+	Boss         bool             // shown with a big health bar
+	Phases       []MonsterPhase   // by decreasing BelowHP, see phases.go
 }
 
 // World is the authoritative simulation of one zone.
@@ -215,6 +222,7 @@ func (w *World) Spawn(stats MonsterStats, pos Vec2) EntityID {
 		attackers:      make(map[EntityID]bool),
 		threat:         make(map[EntityID]float64),
 		abilityReadyAt: make(map[string]float64),
+		base:           stats,
 		stats:          stats,
 	}
 	return id
@@ -236,17 +244,6 @@ func (w *World) SpawnMonster(kind, name string, pos Vec2, maxHP int) EntityID {
 	}, pos)
 }
 
-// SetInput records the direction a player wants to move. The client sends
-// intent, never positions: the server decides where the player ends up.
-func (w *World) SetInput(id EntityID, dir Vec2) bool {
-	p, ok := w.players[id]
-	if !ok {
-		return false
-	}
-	p.input = dir.ClampLen()
-	return true
-}
-
 // Tick advances the simulation by dt seconds.
 func (w *World) Tick(dt float64) {
 	w.tick++
@@ -258,14 +255,7 @@ func (w *World) Tick(dt float64) {
 	w.updateMonsters(dt)
 	w.regenerateMana(dt)
 	for _, p := range w.players {
-		factor := p.speedFactor() // slowed or stunned players move less
-		if p.input.IsZero() || factor == 0 {
-			continue
-		}
-		delta := p.input.Scale(w.speed * factor * dt)
-		// Resolve each axis separately so players slide along walls.
-		p.Pos = w.moveX(p.Pos, delta.X)
-		p.Pos = w.moveY(p.Pos, delta.Y)
+		w.movePlayer(p, dt) // see movement.go
 	}
 }
 
@@ -315,6 +305,7 @@ func (w *World) hitMonster(p *Player, m *Monster, damage int) {
 	} else {
 		// Aggro: damage is threat; the monster chases whoever tops its table.
 		w.addThreat(m, p.ID, float64(damage))
+		w.updatePhase(m) // see phases.go
 	}
 	w.events = append(w.events, DamageDealt{
 		Source: p.ID,
@@ -335,6 +326,7 @@ func (w *World) respawnMonsters() {
 			m.HP = m.MaxHP
 			m.Pos = m.spawn
 			clear(m.abilityReadyAt)
+			m.resetPhase()
 		}
 	}
 }
@@ -426,6 +418,8 @@ type PlayerState struct {
 	XPNext    int                // total XP needed for the next level, 0 at max level
 	Cooldowns map[string]float64 // remaining seconds for active cooldowns
 	Effects   []EffectState      // active buffs and debuffs, sorted by ID
+	InputSeq  uint64             // last input included in Pos
+	Speed     float64            // tiles/s right now, slows and stuns included
 }
 
 type MonsterState struct {
@@ -439,6 +433,8 @@ type MonsterState struct {
 	Effects []EffectState
 	Elite   bool
 	Cast    *CastState // telegraphed attack being wound up, nil if none
+	Boss    bool
+	Phase   string // name of the current phase, empty for the normal one
 }
 
 type Snapshot struct {
@@ -498,6 +494,8 @@ func (w *World) playerState(p *Player) PlayerState {
 		Level: p.Level, XP: p.XP, XPNext: xpForNextLevel(p.Level),
 		Cooldowns: cds,
 		Effects:   p.effectStates(w.now),
+		InputSeq:  p.inputSeq,
+		Speed:     w.speed * p.speedFactor(),
 	}
 }
 
@@ -506,5 +504,6 @@ func monsterState(m *Monster, now float64) MonsterState {
 		ID: m.ID, Kind: m.Kind, Name: m.Name, Pos: m.Pos, HP: m.HP, MaxHP: m.MaxHP,
 		Target: m.target, Effects: m.effectStates(now), Elite: m.stats.Elite,
 		Cast: m.castState(now),
+		Boss: m.stats.Boss, Phase: m.phaseName(),
 	}
 }

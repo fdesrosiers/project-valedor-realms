@@ -85,6 +85,7 @@ func (w *World) returnHome(m *Monster, dt float64) {
 		m.ai = aiIdle
 		clear(m.attackers) // full health again: old hits no longer count
 		clear(m.threat)
+		m.resetPhase()
 		return
 	}
 	dir := m.spawn.Sub(m.Pos).Scale(1 / dist)

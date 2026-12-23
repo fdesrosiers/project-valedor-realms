@@ -7,5 +7,8 @@
   "alpha_pelt_cloak":     { "name": "Alpha Pelt Cloak",     "slot": "armor",   "bonusHp": 30, "bonusMana": 10 },
   "alpha_fang":           { "name": "Alpha Fang",           "slot": "trinket", "attack": 5, "bonusHp": 10 },
   "elders_charm":         { "name": "Elder's Charm",        "slot": "trinket", "attack": 3, "bonusHp": 20, "bonusMana": 20 },
+  "fenrirs_fang":         { "name": "Fenrir's Fang",        "slot": "weapon",  "attack": 8, "bonusMana": 20 },
+  "moonfur_mantle":       { "name": "Moonfur Mantle",       "slot": "armor",   "bonusHp": 50, "bonusMana": 20 },
+  "wolfsbane_amulet":     { "name": "Wolfsbane Amulet",     "slot": "trinket", "attack": 6, "bonusHp": 35, "bonusMana": 30 },
   "wolf_pelt":            { "name": "Wolf Pelt",            "slot": "quest" }
 }

@@ -24,6 +24,10 @@ const (
 	MonsterSlam   = "slam"
 )
 
+// TargetRandom makes an ability aim at a random player in the fight instead of
+// the one being chased.
+const TargetRandom = "random"
+
 // chargeStopDistance is how far from the target a charge ends (centre to
 // centre): close enough to bite right after, far enough not to overlap.
 const chargeStopDistance = 0.9
@@ -39,6 +43,7 @@ type MonsterAbility struct {
 	CastTime float64 // slam only: wind-up in seconds
 	Radius   float64 // slam only: size of the danger zone
 	Power    int     // charge and slam: damage on impact
+	Target   string  // slam only: "" = the chased player, or TargetRandom
 	Effect   *EffectSpec
 }
 

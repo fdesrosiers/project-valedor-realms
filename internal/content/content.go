@@ -25,6 +25,19 @@ type MonsterTemplate struct {
 	Elite        bool                     `json:"elite,omitempty"`
 	Loot         []LootTemplate           `json:"loot,omitempty"`
 	Abilities    []MonsterAbilityTemplate `json:"abilities,omitempty"`
+	Boss         bool                     `json:"boss,omitempty"`
+	Phases       []PhaseTemplate          `json:"phases,omitempty"` // by decreasing belowHp
+}
+
+// PhaseTemplate changes a monster when its health drops. Fields left out keep
+// the monster\'s normal value; abilities replace the whole list.
+type PhaseTemplate struct {
+	Name         string                   `json:"name"`
+	BelowHP      float64                  `json:"belowHp"` // share of max HP, 0.3 = 30%
+	Speed        float64                  `json:"speed,omitempty"`
+	BiteDamage   int                      `json:"biteDamage,omitempty"`
+	BiteCooldown float64                  `json:"biteCooldown,omitempty"`
+	Abilities    []MonsterAbilityTemplate `json:"abilities,omitempty"`
 }
 
 // LootTemplate is one line of a monster's loot table.
@@ -43,6 +56,7 @@ type MonsterAbilityTemplate struct {
 	MinRange float64         `json:"minRange,omitempty"`
 	CastTime float64         `json:"castTime,omitempty"` // slam: wind-up in seconds
 	Radius   float64         `json:"radius,omitempty"`   // slam: size of the danger zone
+	Target   string          `json:"target,omitempty"`   // slam: "random", or left out for the chased player
 	Power    int             `json:"power,omitempty"`
 	Effect   *EffectTemplate `json:"effect,omitempty"`
 }
@@ -185,7 +199,23 @@ func (t MonsterTemplate) Stats(kind string) world.MonsterStats {
 		Elite:        t.Elite,
 		Loot:         lootEntries(t.Loot),
 		Abilities:    monsterAbilities(t.Abilities),
+		Boss:         t.Boss,
+		Phases:       phases(t.Phases),
 	}
+}
+
+func phases(ts []PhaseTemplate) []world.MonsterPhase {
+	out := make([]world.MonsterPhase, len(ts))
+	for i, p := range ts {
+		out[i] = world.MonsterPhase{
+			Name: p.Name, BelowHP: p.BelowHP, Speed: p.Speed,
+			BiteDamage: p.BiteDamage, BiteCooldown: p.BiteCooldown,
+		}
+		if p.Abilities != nil { // nil means "keep the normal ones"
+			out[i].Abilities = monsterAbilities(p.Abilities)
+		}
+	}
+	return out
 }
 
 func lootEntries(ts []LootTemplate) []world.LootEntry {
@@ -201,7 +231,7 @@ func monsterAbilities(ts []MonsterAbilityTemplate) []world.MonsterAbility {
 	for i, a := range ts {
 		out[i] = world.MonsterAbility{
 			ID: a.ID, Name: a.Name, Kind: a.Kind, Cooldown: a.Cooldown,
-			Range: a.Range, MinRange: a.MinRange, CastTime: a.CastTime, Radius: a.Radius, Power: a.Power, Effect: a.Effect.spec(),
+			Range: a.Range, MinRange: a.MinRange, CastTime: a.CastTime, Radius: a.Radius, Target: a.Target, Power: a.Power, Effect: a.Effect.spec(),
 		}
 	}
 	return out
@@ -304,6 +334,9 @@ func (c *Content) validate() error {
 			if err := validateMonsterAbility(a); err != nil {
 				return fmt.Errorf("content: monster %q ability #%d: %w", kind, i, err)
 			}
+		}
+		if err := validatePhases(m.Phases); err != nil {
+			return fmt.Errorf("content: monster %q: %w", kind, err)
 		}
 	}
 	for id, it := range c.Items {
@@ -475,12 +508,38 @@ func validateEffect(e EffectTemplate) error {
 	return nil
 }
 
+func validatePhases(phases []PhaseTemplate) error {
+	previous := 1.0
+	for i, p := range phases {
+		if p.Name == "" {
+			return fmt.Errorf("phase #%d: name is required", i)
+		}
+		// Strictly decreasing: out of order, a phase would never be reached.
+		if p.BelowHP <= 0 || p.BelowHP >= previous {
+			return fmt.Errorf("phase %q: belowHp must be > 0 and < %v", p.Name, previous)
+		}
+		previous = p.BelowHP
+		if p.Speed < 0 || p.BiteDamage < 0 || p.BiteCooldown < 0 {
+			return fmt.Errorf("phase %q: stats must be >= 0", p.Name)
+		}
+		for j, a := range p.Abilities {
+			if err := validateMonsterAbility(a); err != nil {
+				return fmt.Errorf("phase %q ability #%d: %w", p.Name, j, err)
+			}
+		}
+	}
+	return nil
+}
+
 func validateMonsterAbility(a MonsterAbilityTemplate) error {
 	if a.ID == "" || a.Name == "" {
 		return fmt.Errorf("id and name are required")
 	}
 	if a.Cooldown < 0 || a.Range <= 0 {
 		return fmt.Errorf("%q: cooldown must be >= 0 and range > 0", a.ID)
+	}
+	if a.Target != "" && (a.Target != world.TargetRandom || a.Kind != world.MonsterSlam) {
+		return fmt.Errorf("%q: target can only be %q, on a slam", a.ID, world.TargetRandom)
 	}
 	switch a.Kind {
 	case world.MonsterHowl:

@@ -296,6 +296,24 @@ func TestLoad_InvalidNewContent_ReturnsError(t *testing.T) {
 			want: "castTime",
 		},
 		{
+			name: "random target on a howl",
+			file: "monsters.json",
+			json: `{"wolf": {` + wolf + `, "abilities": [{"id": "h", "name": "Howl", "kind": "howl", "range": 3, "target": "random"}]}}`,
+			want: "target",
+		},
+		{
+			name: "phases in the wrong order",
+			file: "monsters.json",
+			json: `{"wolf": {` + wolf + `, "phases": [{"name": "A", "belowHp": 0.3}, {"name": "B", "belowHp": 0.6}]}}`,
+			want: "belowHp",
+		},
+		{
+			name: "invalid ability inside a phase",
+			file: "monsters.json",
+			json: `{"wolf": {` + wolf + `, "phases": [{"name": "A", "belowHp": 0.3, "abilities": [{"id": "s", "name": "Slam", "kind": "slam", "range": 3}]}]}}`,
+			want: "castTime",
+		},
+		{
 			name: "taunt without range",
 			file: "classes.json",
 			json: `{"mage": {"name": "Mage", "baseHp": 80, "abilities": [{"id": "t", "name": "Taunt", "kind": "taunt"}]}}`,

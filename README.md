@@ -26,6 +26,7 @@ Open `client/` in Godot and press F5.
   - Left-click: select a monster, pick up a loot bag (stand next to it), or select a player (to heal or invite them); `Esc` clears the selection
   - `1`–`5` (or click the action bar): attack and cast class abilities; heals target the selected player, or yourself
   - `I` (or the Bag button): inventory — click a bag item to drink/equip it, click an equipped item to remove it
+  - `F2` / `F3` / `F4`: prediction on/off, network debug view, fake lag (0 to 300 ms)
   - `P`: invite the selected player to your party; `Y` / `N`: accept / decline an invite
 - **Two players on one machine:** **Debug → Customize Run Instances → Enable Multiple Instances → 2**.
 - **Play over LAN:** change `server_url` on the `Main` node to `ws://<server-ip>:8080/ws`.
@@ -57,6 +58,7 @@ Class stats and growth per level are configured in `content/classes.json`, items
 - **Parties:** up to 5 players; nearby members share kill XP; party frame on the left.
 - **Loot:** monsters drop bags; gear adds attack / max HP / max mana; potions restore HP / mana.
 - **Elites:** the Alpha Wolf (gold border) howls to call nearby wolves and charges distant players, stunning them.
+- **Boss:** Fenrir sleeps in the far south-west. Bring 2 or 3 level 4 heroes, leave the red circles before they fill, and expect him to enrage below 30% HP.
 
 ## Structure
 
@@ -80,7 +82,7 @@ Client → Server messages use an envelope `{"type": "...", "data": {...}}`; Ser
 | Direction | Message |
 |---|---|
 | C→S | `{"type":"join","data":{"name":"Papa","class":"warrior"}}` (first message, once; `class` is `"warrior"`, `"mage"`, or `""` for default) |
-| C→S | `{"type":"input","data":{"dx":1,"dy":0}}` (sent only when the direction changes) |
+| C→S | `{"type":"input","data":{"seq":7,"dx":1,"dy":0}}` (one per simulation step while moving) |
 | C→S | `{"type":"attack","data":{"target":"m1"}}` |
 | C→S | `{"type":"cast","data":{"ability":"fireball","target":"m1"}}` (`target`: monster for damage, player or empty for heal) |
 | C→S | `{"type":"party_invite","data":{"target":"p2"}}`, `{"type":"party_accept"}`, `{"type":"party_decline"}`, `{"type":"party_leave"}` |

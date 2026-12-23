@@ -54,6 +54,10 @@ var equip_box: VBoxContainer
 var bag_grid: GridContainer
 var bag_title: Label
 
+var boss_panel: PanelContainer
+var boss_label: Label
+var boss_bar: ProgressBar
+
 var quest_tracker: PanelContainer
 var tracker_rows: VBoxContainer
 var quest_dialog: PanelContainer
@@ -97,6 +101,7 @@ func _ready() -> void:
 	_build_party_panel()
 	_build_invite_panel()
 	_build_inventory_panel()
+	_build_boss_bar()
 	_build_quest_tracker()
 	_build_quest_dialog()
 	_build_abandon_confirm()
@@ -471,6 +476,49 @@ func _item_tooltip(item: Dictionary) -> String:
 
 
 # --- Quests: tracker (top right) and NPC dialog (center) ------------------
+
+func _build_boss_bar() -> void:
+	boss_panel = PanelContainer.new()
+	boss_panel.position = Vector2(400, 12)   # top centre of the 1280x720 window
+	boss_panel.custom_minimum_size = Vector2(480, 0)
+	boss_panel.visible = false
+	boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(boss_panel)
+
+	var margin := _margin(10, 6)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_panel.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(box)
+
+	boss_label = _label("", GOLD_TEXT)
+	boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boss_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(boss_label)
+
+	boss_bar = ProgressBar.new()
+	boss_bar.show_percentage = false
+	boss_bar.custom_minimum_size = Vector2(0, 16)
+	boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color("#b91c1c")
+	boss_bar.add_theme_stylebox_override("fill", fill)
+	box.add_child(boss_bar)
+
+
+## boss: a monster ({name, hp, max_hp, phase}), or {} to hide the bar.
+func set_boss(boss: Dictionary) -> void:
+	boss_panel.visible = not boss.is_empty()
+	if boss.is_empty():
+		return
+	var phase: String = "  ·  " + boss.phase if boss.phase != "" else ""
+	boss_label.text = "%s  %d / %d%s" % [boss.name, boss.hp, boss.max_hp, phase]
+	boss_label.add_theme_color_override("font_color", Color("#f87171") if phase != "" else GOLD_TEXT)
+	boss_bar.max_value = maxi(boss.max_hp, 1)
+	boss_bar.value = boss.hp
+
 
 func _build_quest_tracker() -> void:
 	quest_tracker = PanelContainer.new()

@@ -46,6 +46,7 @@ type leaveCmd struct{ id world.EntityID }
 
 type inputCmd struct {
 	id     world.EntityID
+	seq    uint64
 	dx, dy float64
 }
 
@@ -155,8 +156,12 @@ func (g *Game) Join(name, class string, s Sender) (world.EntityID, error) {
 	}
 }
 
-func (g *Game) Leave(id world.EntityID)                 { g.submit(leaveCmd{id: id}) }
-func (g *Game) Input(id world.EntityID, dx, dy float64) { g.submit(inputCmd{id: id, dx: dx, dy: dy}) }
+func (g *Game) Leave(id world.EntityID) { g.submit(leaveCmd{id: id}) }
+
+// Input queues one numbered step of movement.
+func (g *Game) Input(id world.EntityID, seq uint64, dx, dy float64) {
+	g.submit(inputCmd{id: id, seq: seq, dx: dx, dy: dy})
+}
 
 func (g *Game) Attack(id, target world.EntityID) { g.submit(attackCmd{id: id, target: target}) }
 
@@ -238,7 +243,7 @@ func (g *Game) handle(c command) {
 	case leaveCmd:
 		g.handleLeave(c)
 	case inputCmd:
-		g.world.SetInput(c.id, world.Vec2{X: c.dx, Y: c.dy})
+		g.world.QueueInput(c.id, c.seq, world.Vec2{X: c.dx, Y: c.dy})
 	case attackCmd:
 		g.handleAttack(c)
 	case castCmd:
@@ -462,6 +467,8 @@ func encodeState(s world.Snapshot) []byte {
 			Level: p.Level, XP: p.XP, XPNext: p.XPNext,
 			Cooldowns: p.Cooldowns,
 			Effects:   activeEffects(p.Effects),
+			InputSeq:  p.InputSeq,
+			Speed:     p.Speed,
 		}
 	}
 	for i, m := range s.Monsters {
@@ -472,6 +479,8 @@ func encodeState(s world.Snapshot) []byte {
 			Effects: activeEffects(m.Effects),
 			Elite:   m.Elite,
 			Cast:    castInfo(m.Cast),
+			Boss:    m.Boss,
+			Phase:   m.Phase,
 		}
 	}
 	return mustJSON(msg)

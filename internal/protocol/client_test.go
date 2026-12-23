@@ -7,7 +7,7 @@ import (
 
 func TestDecodeClient_Input_ReturnsInputWithDirection(t *testing.T) {
 	// Arrange
-	raw := []byte(`{"type":"input","data":{"dx":1,"dy":-1}}`)
+	raw := []byte(`{"type":"input","data":{"seq":7,"dx":1,"dy":-1}}`)
 
 	// Act
 	msg, err := DecodeClient(raw)
@@ -20,8 +20,8 @@ func TestDecodeClient_Input_ReturnsInputWithDirection(t *testing.T) {
 	if !ok {
 		t.Fatalf("msg is %T, want *Input", msg)
 	}
-	if input.DX != 1 || input.DY != -1 {
-		t.Errorf("input = %+v, want dx=1 dy=-1", input)
+	if input.Seq != 7 || input.DX != 1 || input.DY != -1 {
+		t.Errorf("input = %+v, want seq=7 dx=1 dy=-1", input)
 	}
 }
 

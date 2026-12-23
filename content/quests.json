@@ -28,5 +28,16 @@
       { "kind": "kill", "target": "alpha_wolf", "count": 1 }
     ],
     "rewards": { "xp": 300, "items": ["elders_charm"] }
+  },
+  "fenrir": {
+    "name": "The Moon Devourer",
+    "giver": "elder",
+    "requires": "alpha_hunt",
+    "minLevel": 4,
+    "description": "The Alpha was only guarding the way. Fenrir himself sleeps in the far south-west. Hold his gaze, watch the ground, and never face him alone.",
+    "objectives": [
+      { "kind": "kill", "target": "fenrir", "count": 1 }
+    ],
+    "rewards": { "xp": 400, "items": ["wolfsbane_amulet"] }
   }
 }
