@@ -21,7 +21,9 @@ Status legend: 🟢 in progress · ⚪ todo · ✅ done
   existing domain events (`DamageDealt{killed}`, `ItemLooted`, `LeveledUp`), so
   it teaches event-driven design without touching combat code.
 
-### ⚪ 2. Boss with telegraphed attacks
+### 🟢 2. Boss with telegraphed attacks
+- ✅ Warrior **Taunt** and the telegraphed **slam** (on the Alpha Wolf for now), 2026-12-22
+- ⚪ Remaining: the boss itself (content, enrage phase below 30% HP, loot, final quest)
 - A boss with phases (e.g. enrage below 30% HP) and ground "danger zones" that
   fill up for ~1.5s before a heavy hit lands on everyone standing inside.
 - Pairs well with a **Taunt** ability (warrior) to make the tank/healer/dps roles real.

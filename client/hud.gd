@@ -203,6 +203,8 @@ func set_abilities(slots: Array) -> void:
 		var tip := "%s [%d]\n%d Mana · %.1fs CD" % [ab.name, hotkey, mana_cost, cd]
 		if rng > 0.0:
 			tip += " · Range %.1f" % rng
+		if str(ab.get("kind", "")) == "taunt":
+			tip += "\nForces the monster to attack you"
 		var fx = ab.get("effect")
 		if fx is Dictionary:
 			tip += "\n" + _effect_text(fx)
@@ -229,6 +231,7 @@ func _effect_text(fx: Dictionary) -> String:
 		"dot": return "Burns for %d damage/s for %.0fs" % [int(m), d]
 		"shield": return "Absorbs %d%% damage for %.0fs" % [int(m * 100), d]
 		"stun": return "Stuns for %.1fs" % d
+		"taunt": return "Nobody else can pull it for %.0fs" % d
 	return ""
 
 

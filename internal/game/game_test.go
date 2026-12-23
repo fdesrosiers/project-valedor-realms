@@ -810,3 +810,30 @@ func TestQuestAbandon_SendsQuestLogWithQuestAvailableAgain(t *testing.T) {
 		t.Errorf("quest logs = %+v, want one with cull available", logs)
 	}
 }
+
+func TestStep_StateIncludesMonsterWindUp(t *testing.T) {
+	// Arrange: a monster that slams, pulled by Papa
+	g := newTestGame(t)
+	boss := g.world.Spawn(world.MonsterStats{
+		Kind: "boss", Name: "Boss", MaxHP: 500, Speed: 4, BiteRange: 1.2, BiteCooldown: 2, LeashRadius: 20,
+		Abilities: []world.MonsterAbility{{
+			ID: "slam", Name: "Slam", Kind: world.MonsterSlam, Range: 2.5, CastTime: 1.5, Radius: 2, Power: 40,
+		}},
+	}, world.Vec2{X: 2.5, Y: 1.5})
+	papa := &fakeSender{}
+	id := join(g, "Papa", papa)
+	g.handle(attackCmd{id: id, target: boss})
+
+	// Act
+	g.step()
+
+	// Assert
+	var s protocol.State
+	papa.last(t, &s)
+	if len(s.Monsters) != 1 || s.Monsters[0].Cast == nil {
+		t.Fatalf("monsters = %+v, want one with a cast", s.Monsters)
+	}
+	if c := s.Monsters[0].Cast; c.Name != "Slam" || c.Radius != 2 || c.Duration != 1.5 {
+		t.Errorf("cast = %+v", *c)
+	}
+}

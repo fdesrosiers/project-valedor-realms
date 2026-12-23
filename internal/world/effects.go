@@ -10,6 +10,7 @@ package world
 //   - dot:    "damage over time", Magnitude damage every DoTInterval seconds
 //   - shield: incoming damage is reduced by Magnitude (0.5 = half damage)
 //   - stun:   cannot move, attack or cast
+//   - taunt:  (monsters) must attack whoever applied it, see pickTarget
 //
 // Design choices worth knowing:
 //   - Effects are keyed by ID (usually the ability that applied them).
@@ -34,6 +35,7 @@ const (
 	EffectDoT    EffectKind = "dot"
 	EffectShield EffectKind = "shield"
 	EffectStun   EffectKind = "stun"
+	EffectTaunt  EffectKind = "taunt"
 )
 
 // DoTInterval is the time between two damage-over-time ticks, in seconds.
@@ -119,6 +121,25 @@ func (e *Entity) stunned() bool {
 		}
 	}
 	return false
+}
+
+// forcedTarget returns who this entity is forced to attack ("" if nobody).
+// It is named after the concept, not after the Taunt ability: anything that
+// must force a target (a boss fixating on someone...) can apply this effect.
+//
+// There is no timer here: the deadline is the effect's expiresAt, and
+// updateEffects removes the effect once w.now reaches it. As long as the
+// effect is in the list, the taunt holds. If several taunts coexist, the one
+// that ends last wins.
+func (e *Entity) forcedTarget() EntityID {
+	var by EntityID
+	latest := 0.0
+	for _, fx := range e.effects {
+		if fx.Kind == EffectTaunt && fx.expiresAt > latest {
+			by, latest = fx.source, fx.expiresAt
+		}
+	}
+	return by
 }
 
 // speedFactor is the multiplier to apply to movement speed: 1 normally,

@@ -67,6 +67,16 @@
           "kind": "stun",
           "duration": 1.0
         }
+      },
+      {
+        "id": "crushing_slam",
+        "name": "Crushing Slam",
+        "kind": "slam",
+        "cooldown": 9.0,
+        "range": 2.5,
+        "castTime": 1.5,
+        "radius": 2.0,
+        "power": 40
       }
     ],
     "loot": [

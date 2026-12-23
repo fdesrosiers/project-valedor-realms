@@ -47,6 +47,19 @@
           "duration": 6.0,
           "magnitude": 0.5
         }
+      },
+      {
+        "id": "taunt",
+        "name": "Taunt",
+        "kind": "taunt",
+        "manaCost": 5,
+        "cooldown": 8.0,
+        "range": 6.0,
+        "power": 0,
+        "effect": {
+          "kind": "taunt",
+          "duration": 3.0
+        }
       }
     ],
     "startingItems": [

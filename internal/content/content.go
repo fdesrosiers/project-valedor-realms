@@ -33,7 +33,7 @@ type LootTemplate struct {
 	Chance float64 `json:"chance"` // 0 < chance <= 1
 }
 
-// MonsterAbilityTemplate describes one monster skill ("howl", "charge").
+// MonsterAbilityTemplate describes one monster skill ("howl", "charge", "slam").
 type MonsterAbilityTemplate struct {
 	ID       string          `json:"id"`
 	Name     string          `json:"name"`
@@ -41,13 +41,15 @@ type MonsterAbilityTemplate struct {
 	Cooldown float64         `json:"cooldown"`
 	Range    float64         `json:"range"`
 	MinRange float64         `json:"minRange,omitempty"`
+	CastTime float64         `json:"castTime,omitempty"` // slam: wind-up in seconds
+	Radius   float64         `json:"radius,omitempty"`   // slam: size of the danger zone
 	Power    int             `json:"power,omitempty"`
 	Effect   *EffectTemplate `json:"effect,omitempty"`
 }
 
 // EffectTemplate is a status effect attached to an ability.
 type EffectTemplate struct {
-	Kind      string  `json:"kind"` // "slow", "dot", "shield", "stun"
+	Kind      string  `json:"kind"` // "slow", "dot", "shield", "stun", "taunt"
 	Duration  float64 `json:"duration"`
 	Magnitude float64 `json:"magnitude,omitempty"`
 }
@@ -67,7 +69,7 @@ type ItemTemplate struct {
 type AbilityTemplate struct {
 	ID       string          `json:"id"`
 	Name     string          `json:"name"`
-	Kind     string          `json:"kind"` // "damage", "aoe", "heal", "buff"
+	Kind     string          `json:"kind"` // "damage", "aoe", "heal", "buff", "taunt"
 	ManaCost int             `json:"manaCost"`
 	Cooldown float64         `json:"cooldown"`
 	Range    float64         `json:"range"`
@@ -199,7 +201,7 @@ func monsterAbilities(ts []MonsterAbilityTemplate) []world.MonsterAbility {
 	for i, a := range ts {
 		out[i] = world.MonsterAbility{
 			ID: a.ID, Name: a.Name, Kind: a.Kind, Cooldown: a.Cooldown,
-			Range: a.Range, MinRange: a.MinRange, Power: a.Power, Effect: a.Effect.spec(),
+			Range: a.Range, MinRange: a.MinRange, CastTime: a.CastTime, Radius: a.Radius, Power: a.Power, Effect: a.Effect.spec(),
 		}
 	}
 	return out
@@ -341,7 +343,7 @@ func (c *Content) validate() error {
 				return fmt.Errorf("content: class %q ability %q: name is required", id, a.ID)
 			}
 			switch world.AbilityKind(a.Kind) {
-			case world.AbilityDamage, world.AbilityAoE:
+			case world.AbilityDamage, world.AbilityAoE, world.AbilityTaunt:
 				if a.Range <= 0 {
 					return fmt.Errorf("content: class %q ability %q: range must be > 0", id, a.ID)
 				}
@@ -362,7 +364,9 @@ func (c *Content) validate() error {
 			if a.Cooldown < 0 {
 				return fmt.Errorf("content: class %q ability %q: cooldown must be >= 0", id, a.ID)
 			}
-			if a.Power <= 0 && world.AbilityKind(a.Kind) != world.AbilityBuff {
+			// Buffs and taunts do no damage or healing, so they need no power.
+			needsPower := world.AbilityKind(a.Kind) != world.AbilityBuff && world.AbilityKind(a.Kind) != world.AbilityTaunt
+			if a.Power <= 0 && needsPower {
 				return fmt.Errorf("content: class %q ability %q: power must be > 0", id, a.ID)
 			}
 			if a.Effect != nil {
@@ -464,7 +468,7 @@ func validateEffect(e EffectTemplate) error {
 		if e.Magnitude < 1 {
 			return fmt.Errorf("dot magnitude (damage per tick) must be >= 1")
 		}
-	case world.EffectStun:
+	case world.EffectStun, world.EffectTaunt:
 	default:
 		return fmt.Errorf("unknown effect kind %q", e.Kind)
 	}
@@ -483,6 +487,10 @@ func validateMonsterAbility(a MonsterAbilityTemplate) error {
 	case world.MonsterCharge:
 		if a.MinRange < 0 || a.MinRange >= a.Range || a.Power < 0 {
 			return fmt.Errorf("%q: charge needs 0 <= minRange < range and power >= 0", a.ID)
+		}
+	case world.MonsterSlam:
+		if a.CastTime <= 0 || a.Radius <= 0 || a.Power <= 0 {
+			return fmt.Errorf("%q: slam needs castTime, radius and power > 0", a.ID)
 		}
 	default:
 		return fmt.Errorf("%q: unknown kind %q", a.ID, a.Kind)

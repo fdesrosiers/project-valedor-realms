@@ -77,6 +77,7 @@ type Monster struct {
 	pathGoal       Tile                 // the target's tile when path was computed
 	repathAt       float64              // world time of the next allowed path search
 	abilityReadyAt map[string]float64   // elite abilities, see monster_abilities.go
+	cast           *monsterCast         // wind-up in progress, nil most of the time, see telegraph.go
 	stats          MonsterStats
 }
 
@@ -308,6 +309,7 @@ func (w *World) hitMonster(p *Player, m *Monster, damage int) {
 		m.respawnAt = w.now + m.stats.RespawnDelay
 		m.ai = aiIdle
 		m.target = ""
+		m.cast = nil
 		m.effects = nil // death removes every buff and debuff
 		clear(m.threat)
 	} else {
@@ -436,6 +438,7 @@ type MonsterState struct {
 	Target  EntityID // player being chased, empty when idle or returning
 	Effects []EffectState
 	Elite   bool
+	Cast    *CastState // telegraphed attack being wound up, nil if none
 }
 
 type Snapshot struct {
@@ -502,5 +505,6 @@ func monsterState(m *Monster, now float64) MonsterState {
 	return MonsterState{
 		ID: m.ID, Kind: m.Kind, Name: m.Name, Pos: m.Pos, HP: m.HP, MaxHP: m.MaxHP,
 		Target: m.target, Effects: m.effectStates(now), Elite: m.stats.Elite,
+		Cast: m.castState(now),
 	}
 }

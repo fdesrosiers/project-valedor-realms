@@ -358,6 +358,16 @@ func activeEffects(fx []world.EffectState) []protocol.ActiveEffect {
 	return out
 }
 
+func castInfo(c *world.CastState) *protocol.CastInfo {
+	if c == nil {
+		return nil
+	}
+	return &protocol.CastInfo{
+		Ability: c.Ability, Name: c.Name, X: c.Center.X, Y: c.Center.Y,
+		Radius: c.Radius, Remaining: c.Remaining, Duration: c.Duration,
+	}
+}
+
 func (g *Game) welcome(id world.EntityID) []byte {
 	grid := g.world.Grid()
 	walls := grid.Walls()
@@ -415,6 +425,7 @@ func encodeState(s world.Snapshot) []byte {
 			Target:  string(m.Target),
 			Effects: activeEffects(m.Effects),
 			Elite:   m.Elite,
+			Cast:    castInfo(m.Cast),
 		}
 	}
 	return mustJSON(msg)

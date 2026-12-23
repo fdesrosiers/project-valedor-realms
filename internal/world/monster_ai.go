@@ -25,7 +25,9 @@ const (
 )
 
 func (w *World) updateMonsters(dt float64) {
-	for _, m := range w.monsters {
+	// In ID order: attacks create events and can kill, so the outcome must not
+	// depend on Go's random map iteration.
+	for _, m := range w.sortedMonsters() {
 		if m.dead {
 			continue
 		}
@@ -46,7 +48,12 @@ func (w *World) chase(m *Monster, dt float64) {
 		return
 	}
 	if m.stunned() {
-		return // no moving, no biting
+		m.cast = nil // a stun interrupts a wind-up
+		return       // no moving, no biting
+	}
+	if m.cast != nil {
+		w.updateCast(m) // rooted until the hit lands, see telegraph.go
+		return
 	}
 	if w.useMonsterAbility(m, p) {
 		return // the ability took this tick

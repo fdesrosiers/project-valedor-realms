@@ -89,11 +89,12 @@ internal/world/
   world.go                 World, Entity, Player, Monster, Join/JoinAs/Leave, Spawn, Tick, Attack,
                            swept AABB wall collision, Snapshot, PlayerState (incl. active Cooldowns)
   class.go                 ClassStats, DefaultClass ("adventurer"), ErrUnknownClass, mana regen
-  ability.go               Ability, AbilityKind (damage/aoe/heal/buff), Cast (ally heals), cooldowns, AbilityCast, Healed
-  effects.go               Status effects (slow/dot/shield/stun) on Entity: apply/refresh, tick, speedFactor, mitigate
+  ability.go               Ability, AbilityKind (damage/aoe/heal/buff/taunt), Cast (ally heals), cooldowns, AbilityCast, Healed
+  effects.go               Status effects (slow/dot/shield/stun/taunt) on Entity: apply/refresh, tick, speedFactor, mitigate
   party.go                 Parties: invite/accept/decline/leave, leader handoff, per-player PartyUpdate events
   items.go                 Items, loot tables & ground bags, bag/equipment, UseItem/Unequip, recalcStats, seeded RNG
-  monster_abilities.go     Elite monster abilities: howl (pull idle pack) and charge (dash + hit + effect)
+  monster_abilities.go     Elite monster abilities: howl (pull idle pack), charge (dash + hit + effect), slam (see telegraph.go)
+  telegraph.go             Telegraphed attacks: slam wind-up on a locked ground zone, impact, cancellation, CastState
   quests.go                NPCs, quests: derived status (locked/available/active/ready/done), AcceptQuest,
                            CompleteQuest, AbandonQuest, kill credit (creditKill), collect progress from the bag, QuestLog
   monster_ai.go            3-state AI (idle/chasing/returning), biting, leashing, player death/respawn
@@ -148,7 +149,7 @@ Executed at `tickRate` Hz (default `20` Hz, `dt = 0.05s`):
 2. `w.respawnMonsters()` — revives dead monsters whose `respawnAt <= w.now` at full HP at spawn.
 3. `w.despawnLoot()` / `w.expireInvites()` — remove old ground bags and party invites.
 4. `w.updateEffects()` — expires effects and applies due DoT ticks (monsters then players, in ID order).
-5. `w.updateMonsters(dt)` — chasing (stunned: skip; elite ability if ready; else navigate/bite) and returning (evade straight back to spawn, heal to full & clear attackers on arrival).
+5. `w.updateMonsters(dt)` — chasing (stunned: skip and cancel any wind-up; winding up: rooted until impact; elite ability if ready; else navigate/bite) and returning (evade straight back to spawn, heal to full & clear attackers on arrival).
 6. `w.regenerateMana(dt)` — regenerates each player's mana by `class.ManaRegen * dt`, capped at `MaxMana`.
 7. Move each player by `input * speed * speedFactor * dt`, resolving X then Y with `sweep()` (axis-separated swept AABB prevents wall tunneling and allows smooth wall sliding).
 8. Back in `Game.step()`: drain & route domain events, then encode & broadcast `Snapshot`.
@@ -167,15 +168,17 @@ Executed at `tickRate` Hz (default `20` Hz, `dt = 0.05s`):
 - **XP & Leveling:** Every player who damaged a monster since its last full health receives kill XP. Levels 1–6 via `xpTable` (`100, 250, 450, 700, 1000`). Leveling up scales attack/ability power, updates `MaxHP` and `MaxMana` from class growth, refills HP & Mana to full, and broadcasts `level_up`.
 - **Player Classes & Mana:** Data-driven `warrior` and `mage` classes (plus `DefaultClass` `"adventurer"` when `class` is `""`). Passive per-second mana regeneration, HUD status line (`Name · Class · Lv N`), and blue HUD mana bar.
 - **Class Abilities & WoW-Style Action Bar:**
-  - Three ability kinds: `damage` (single-target monster in range), `aoe` (all monsters within radius around caster), and `heal` (self-heal capped at `MaxHP`; refused with `full_health` at full HP, costing no mana/cooldown).
+  - Ability kinds (plus `buff` and `taunt`, below): `damage` (single-target monster in range), `aoe` (all monsters within radius around caster), and `heal` (self-heal capped at `MaxHP`; refused with `full_health` at full HP, costing no mana/cooldown).
   - Independent per-ability cooldowns reported authoritatively in `PlayerState.Cooldowns` (including `"attack"`).
-  - Warrior skills: `[2] Heroic Strike`, `[3] Whirlwind`, `[4] Battle Mend` (self-heal), `[5] Shield Wall` (buff).
+  - Warrior skills: `[2] Heroic Strike`, `[3] Whirlwind`, `[4] Battle Mend` (self-heal), `[5] Shield Wall` (buff), `[6] Taunt`.
   - Mage skills: `[2] Fireball` (ranged + burn), `[3] Frost Nova` (AoE + slow), `[4] Arcane Mend` (heal self or selected ally).
   - Client action bar above Mana/XP bars: clickable buttons + QWERTY `1`–`9` hotkeys, hover tooltips, live cooldown timers (greyed), WoW-style blue OOM tinting, and spell visual effects (bolts, expanding AoE/heal rings, green `+HP` floaters).
-- **Status Effects (`effects.go`):** `slow` (speed × (1−magnitude)), `dot` (magnitude damage every 1s, threat/XP to the caster), `shield` (damage × (1−magnitude), min 1), `stun` (no move/attack/cast; monsters don't move/bite). Same effect ID refreshes instead of stacking; same kind takes the strongest. Cleared on death and on monster evade. Fireball burns, Frost Nova slows, Warrior **Shield Wall** (`buff` kind, key 5) halves damage.
+- **Status Effects (`effects.go`):** `slow` (speed × (1−magnitude)), `dot` (magnitude damage every 1s, threat/XP to the caster), `shield` (damage × (1−magnitude), min 1), `stun` (no move/attack/cast; monsters don't move/bite), `taunt` (monster must attack the effect's source until it expires). Same effect ID refreshes instead of stacking; same kind takes the strongest. Cleared on death and on monster evade. Fireball burns, Frost Nova slows, Warrior **Shield Wall** (`buff` kind, key 5) halves damage.
 - **Parties & Ally Heals (`party.go`):** Up to 5 players. Invite (`P` on a selected player), accept/decline (`Y`/`N` or prompt), leave (button). Leader handoff on leave, disband at 1 member, invites expire after 60s. Kill XP goes to attackers plus party members within 30 tiles. Heals with `range > 0` can target any player in range (Arcane Mend: 6 tiles); `range 0` heals are self-only. Healing a player adds healer threat on monsters fighting that player.
 - **Loot & Inventory (`items.go`):** Monsters roll `loot` tables on death; bags lie on the ground 60s; click a bag within 1.5 tiles to pick it up. 16-slot bag + weapon/armor/trinket slots; equipping swaps with the current item; gear adds attack (basic attacks + damaging abilities), max HP and max mana (`recalcStats` is the single source of truth, also used by level-ups). Potions restore HP/mana (healing potion refused at full HP). Classes have `startingItems`.
 - **Elite Monsters (`monster_abilities.go`):** `elite` monsters are drawn bigger with a gold border. Abilities run in content order before moving/biting: `howl` pulls idle monsters within range onto the target, `charge` dashes to a target between `minRange` and `range` in line of sight, hits and applies an effect (Alpha Wolf: 1s stun). Cooldowns reset on evade/respawn.
+- **Taunt (`threat.go`):** `taunt` abilities raise the caster's threat to the monster's current maximum and switch its target immediately; with a `taunt` effect (3s for the warrior) nobody can pull until it expires, though threat keeps accumulating; afterwards others need > 110%. Pulls idle monsters; refused (`invalid_target`) on evading ones.
+- **Telegraphed Attacks (`telegraph.go`):** `slam` locks a circle on the target's position, roots the monster for `castTime`, then hits every player whose centre is inside at impact (walls don't block it). Cancelled by stun, death or evade; never started on a stunned target. The wind-up is part of `state` (`monsters[].cast`), not an event, so it needs no "cancelled" message; `monster_ability` (kind `slam`) is sent at impact. Alpha Wolf uses Crushing Slam.
 - **Quests & NPCs (`quests.go`):** NPCs (from `zone1.json`) offer quests from `quests.json`. A player stores only active quests (kill counters per objective) and done quests; the status (`locked`/`available`/`active`/`ready`/`done`) is **derived** each time. `kill` objectives count kills credited like XP (attackers + party members within 30 tiles, via `rewardKill` → `creditKill`); `collect` objectives are derived from the bag (equipped items don't count) and their items are taken on turn-in. Accept/turn-in require standing within `QuestRange` (3 tiles) of the giver. `CompleteQuest` validates everything (incl. bag space for rewards) before changing anything. Quest chains via `requires`, gating via `minLevel` (a level-up refreshes the log). `AbandonQuest` works anywhere: kill progress is lost, collected items stay, the quest becomes available again. `quest` slot items can't be used. Client: `!`/`?` markers over NPCs, dialog with Accept/Complete/Abandon, tracker with live progress and Abandon (confirmation popup), notices from diffing the quest log.
 - **Easy Class Selection:** Startup in-game class picker overlay (optional name + 1-click Warrior/Mage, works with Godot Multiple Instances), plus optional CLI args `--class=` / `--name=` and Inspector defaults.
 
@@ -192,7 +195,7 @@ Units are **tiles** (`1 tile = 32 px` on the client).
 | `join` | `name` (string), `class` (string) | Must be first message. `class`: `"warrior"`, `"mage"`, or `""` for default `adventurer`. |
 | `input` | `dx` (float), `dy` (float) | Sent only when movement intent changes. Clamped to length `<= 1` on server. |
 | `attack` | `target` (string) | Basic melee attack against monster ID (e.g. `"m1"`). |
-| `cast` | `ability` (string), `target` (string, optional) | Casts a class ability. `target`: monster ID for `damage`; player ID (or empty = self) for `heal`; ignored for `aoe`/`buff`. |
+| `cast` | `ability` (string), `target` (string, optional) | Casts a class ability. `target`: monster ID for `damage`/`taunt`; player ID (or empty = self) for `heal`; ignored for `aoe`/`buff`. |
 | `party_invite` | `target` (player ID) | Invite a player to your party. |
 | `party_accept` / `party_decline` / `party_leave` | — | Answer your pending invite / leave your party. |
 | `pickup` | `loot` (ground bag ID, e.g. `"l3"`) | Must be within 1.5 tiles. |
@@ -210,7 +213,7 @@ Units are **tiles** (`1 tile = 32 px` on the client).
 | `quests` | `quests: [{id, name, description, giver, status (available/active/ready), objectives: [{kind, target, name, count, progress}], rewardXp, rewardItems?: [item]}]` | Owner only (on join and on change) |
 | `quest_completed` | `quest`, `name`, `xp` | Owner only |
 | `inventory` | `bag: [item]`, `equipment: {slot: item}`, `bagSize`; item = `{id, name, slot, attack?, bonusHp?, bonusMana?, heal?, restoreMana?}` | Owner only (on join and on change) |
-| `state` | `tick`, `players: [{id, name, color, class, x, y, hp, maxHp, mana, maxMana, level, xp, xpNext, cooldowns?, effects?}]`, `monsters: [{id, kind, name, x, y, hp, maxHp, target?, effects?, elite?}]`, `loot: [{id, item, name, x, y}]`; effect = `{id, kind, remaining}` | Broadcast every tick |
+| `state` | `tick`, `players: [{id, name, color, class, x, y, hp, maxHp, mana, maxMana, level, xp, xpNext, cooldowns?, effects?}]`, `monsters: [{id, kind, name, x, y, hp, maxHp, target?, effects?, elite?, cast?: {ability, name, x, y, radius, remaining, duration}}]`, `loot: [{id, item, name, x, y}]`; effect = `{id, kind, remaining}` | Broadcast every tick |
 | `player_joined` | `id`, `name` | Broadcast to others |
 | `player_left` | `id`, `name` | Broadcast to all |
 | `damage` | `source`, `target`, `amount`, `killed` | Broadcast to all |
@@ -218,7 +221,7 @@ Units are **tiles** (`1 tile = 32 px` on the client).
 | `ability_cast` | `source`, `ability`, `kind`, `target?`, `x`, `y`, `range?` | Broadcast to all |
 | `level_up` | `id`, `level` | Broadcast to all |
 | `effect_applied` | `target`, `source`, `id`, `kind`, `duration` | Broadcast to all |
-| `monster_ability` | `source`, `ability`, `name`, `kind` (`howl`/`charge`), `target?`, `fromX`, `fromY`, `x`, `y`, `range?` | Broadcast to all |
+| `monster_ability` | `source`, `ability`, `name`, `kind` (`howl`/`charge`/`slam`), `target?`, `fromX`, `fromY`, `x`, `y`, `range?` | Broadcast to all |
 | `party_invite` | `from`, `name` | Invited player only |
 | `party_declined` | `id`, `name` | Inviter only |
 | `party` | `leader?`, `members: [ids]` (empty = no party) | Each affected player |
@@ -233,13 +236,13 @@ All files are loaded and validated by `internal/content.Load(fs.FS)` at startup:
 
 - **`classes.json`**: `map[classID]ClassTemplate` (must define ≥1 class)
   - Required: `baseHp > 0`; `hpPerLevel >= 0`, `baseMana >= 0`, `manaPerLevel >= 0`, `manaRegen >= 0`.
-  - Optional `abilities[]`: unique non-empty `id` per class, non-empty `name`, `kind` in `{"damage", "aoe", "heal", "buff"}`, `manaCost >= 0`, `cooldown >= 0`, `power > 0` (except `buff`), `range > 0` for `damage`/`aoe` (`range >= 0` for `heal`, 0 = self only). Optional `effect: {kind, duration > 0, magnitude}` (`slow`/`shield`: magnitude in (0,1]; `dot`: damage per tick >= 1; `stun`); `buff` requires one.
+  - Optional `abilities[]`: unique non-empty `id` per class, non-empty `name`, `kind` in `{"damage", "aoe", "heal", "buff", "taunt"}`, `manaCost >= 0`, `cooldown >= 0`, `power > 0` (except `buff`/`taunt`), `range > 0` for `damage`/`aoe`/`taunt` (`range >= 0` for `heal`, 0 = self only). Optional `effect: {kind, duration > 0, magnitude}` (`slow`/`shield`: magnitude in (0,1]; `dot`: damage per tick >= 1; `stun`; `taunt`); `buff` requires one.
   - Optional `startingItems[]`: item IDs that must exist in `items.json`.
 - **`items.json`**: `map[itemID]ItemTemplate` — `name`, `slot` in `{weapon, armor, trinket, consumable, quest}`, optional `attack`, `bonusHp`, `bonusMana` (gear) or `heal`, `restoreMana` (consumables only; a consumable needs at least one). `quest` items have no stats.
 - **`quests.json`**: `map[questID]QuestTemplate` — `name`, `giver` (NPC id in `zone1.json`), `description`, optional `requires` (quest id; chains must not loop), `minLevel >= 0`, `objectives: [{kind: "kill"|"collect", target: monster kind | item id, count >= 1}]` (at least one), `rewards: {xp >= 0, items?: [item ids]}`.
 - **`monsters.json`**: `map[kind]MonsterTemplate`
   - Required: `maxHp > 0`, `speed > 0`. Fields: `name`, `maxHp`, `speed`, `biteDamage`, `biteRange`, `biteCooldown`, `leashRadius`, `xp`, `respawnDelay`.
-  - Optional: `elite` (bool), `loot: [{item, chance in (0,1]}]`, `abilities: [{id, name, kind: "howl"|"charge", cooldown >= 0, range > 0, minRange (charge, < range), power (charge), effect?}]`.
+  - Optional: `elite` (bool), `loot: [{item, chance in (0,1]}]`, `abilities: [{id, name, kind: "howl"|"charge"|"slam", cooldown >= 0, range > 0, minRange (charge, < range), power (charge, slam), castTime > 0 and radius > 0 (slam), effect?}]`.
 - **`zone1.json`**: `{ "spawns": [{ "monster": "<key in monsters.json>", "x": float, "y": float }], "npcs": [{ "id", "name", "x", "y" }] }`
   - Every `monster` key must exist in `monsters.json`; NPC ids must be unique and non-empty.
 

@@ -13,6 +13,7 @@ const (
 	AbilityAoE    AbilityKind = "aoe"    // area damage around the caster
 	AbilityHeal   AbilityKind = "heal"   // heal the caster, or an ally in range
 	AbilityBuff   AbilityKind = "buff"   // apply the ability's effect to the caster
+	AbilityTaunt  AbilityKind = "taunt"  // force one monster to attack the caster
 )
 
 var (
@@ -113,6 +114,25 @@ func (w *World) Cast(casterID EntityID, abilityID string, targetID EntityID) err
 			Target: targetID, Pos: m.Pos, Range: ab.Range,
 		})
 		w.hitMonster(p, m, abilityPower(ab.Power, p.Level)+p.attackBonus())
+		w.applyAbilityEffect(ab, p, m)
+		return nil
+
+	case AbilityTaunt:
+		m, ok := w.monsters[targetID]
+		// An evading monster ignores everyone until it is home: refuse, so
+		// the taunt is not wasted.
+		if !ok || m.dead || m.ai == aiReturning {
+			return ErrTargetNotFound
+		}
+		if p.Pos.Dist(m.Pos) > ab.Range {
+			return ErrOutOfRange
+		}
+		w.spendAbility(p, ab)
+		w.events = append(w.events, AbilityCast{
+			Caster: casterID, Ability: ab.ID, Kind: ab.Kind,
+			Target: targetID, Pos: m.Pos, Range: ab.Range,
+		})
+		w.taunt(m, casterID)
 		w.applyAbilityEffect(ab, p, m)
 		return nil
 

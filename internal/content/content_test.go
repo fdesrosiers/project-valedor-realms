@@ -290,6 +290,18 @@ func TestLoad_InvalidNewContent_ReturnsError(t *testing.T) {
 			want: "minRange",
 		},
 		{
+			name: "slam without castTime",
+			file: "monsters.json",
+			json: `{"wolf": {` + wolf + `, "abilities": [{"id": "s", "name": "Slam", "kind": "slam", "range": 3, "radius": 2, "power": 5}]}}`,
+			want: "castTime",
+		},
+		{
+			name: "taunt without range",
+			file: "classes.json",
+			json: `{"mage": {"name": "Mage", "baseHp": 80, "abilities": [{"id": "t", "name": "Taunt", "kind": "taunt"}]}}`,
+			want: "range",
+		},
+		{
 			name: "slow magnitude above 1",
 			file: "classes.json",
 			json: `{"mage": {"name": "Mage", "baseHp": 80, "abilities": [{"id": "nova", "name": "Nova", "kind": "aoe", "range": 3, "power": 5,

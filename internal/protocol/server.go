@@ -152,6 +152,19 @@ type MonsterState struct {
 	Target  string         `json:"target,omitempty"` // player the monster is chasing
 	Effects []ActiveEffect `json:"effects,omitempty"`
 	Elite   bool           `json:"elite,omitempty"`
+	Cast    *CastInfo      `json:"cast,omitempty"`
+}
+
+// CastInfo is a telegraphed attack being wound up: a circle on the ground that
+// will hit everyone inside when remaining reaches 0.
+type CastInfo struct {
+	Ability   string  `json:"ability"`
+	Name      string  `json:"name"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+	Radius    float64 `json:"radius"`
+	Remaining float64 `json:"remaining"`
+	Duration  float64 `json:"duration"`
 }
 
 // Damage is broadcast to everyone when an entity takes damage.

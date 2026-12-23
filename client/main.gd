@@ -71,14 +71,16 @@ const ABILITY_COLORS := {
 	"whirlwind": Color("#e5e7eb"),
 	"battle_mend": Color("#4ade80"),
 	"shield_wall": Color("#67e8f9"),
+	"taunt": Color("#ef4444"),
 }
 
-const EFFECT_LABELS := {"slow": "Slowed", "dot": "Burning", "shield": "Shield", "stun": "Stunned!"}
+const EFFECT_LABELS := {"slow": "Slowed", "dot": "Burning", "shield": "Shield", "stun": "Stunned!", "taunt": "Taunted!"}
 const EFFECT_COLORS := {
 	"slow": Color("#60a5fa"),
 	"dot": Color("#ff6b2b"),
 	"shield": Color("#67e8f9"),
 	"stun": Color("#fde047"),
+	"taunt": Color("#ef4444"),
 }
 
 var abilities: Array = []          # action bar slots: [BASIC_ATTACK, ...class abilities]
@@ -143,6 +145,12 @@ func _process(delta: float) -> void:
 	for store in [players, monsters]:
 		for id in store:
 			store[id].pos = store[id].pos.lerp(store[id].target, t)
+
+	# Same idea for danger zones: keep filling them between two snapshots.
+	for id in monsters:
+		var cast = monsters[id].cast
+		if cast != null:
+			cast.remaining = maxf(0.0, float(cast.remaining) - delta)
 
 	if players.has(my_id):
 		camera.position = players[my_id].pos * TILE
@@ -226,7 +234,10 @@ func _handle(text: String) -> void:
 			var kind := str(msg.kind)
 			if kind == "heal" and msg.get("target", "") != msg.source:
 				kind = "damage"
-			_add_effect(kind, caster_pos, target_pos, float(msg.get("range", 1.2)), color)
+			if kind == "taunt":   # a red ring on the taunted monster, not on the caster
+				_add_effect("aoe", target_pos, target_pos, 1.2, color)
+			else:
+				_add_effect(kind, caster_pos, target_pos, float(msg.get("range", 1.2)), color)
 		"effect_applied":
 			var who = monsters.get(msg.target, players.get(msg.target))
 			if who != null:
@@ -235,6 +246,9 @@ func _handle(text: String) -> void:
 		"monster_ability":
 			var from := Vector2(float(msg.fromX), float(msg.fromY))
 			var to := Vector2(float(msg.x), float(msg.y))
+			if msg.kind == "slam":   # impact: the zone itself was drawn during the wind-up
+				_add_effect("aoe", to, to, float(msg.get("range", 2.0)), Color.RED)
+				return
 			if msg.kind == "charge":
 				_add_effect("charge", from, to, 0.0, Color("#d97706"))
 			else:
@@ -368,6 +382,7 @@ func _sync(store: Dictionary, list: Array, default_color: Color = Color.WHITE) -
 		e.aggro = str(s.get("target", ""))     # monsters only: the player it is chasing
 		e.effects = s.get("effects", [])       # [{id, kind, remaining}]
 		e.elite = bool(s.get("elite", false))  # monsters only
+		e.cast = s.get("cast")                 # monsters only: wind-up in progress, or null
 		e.color = Color(s.color) if s.has("color") else default_color
 	for id in store.keys():
 		if not seen.has(id):
@@ -399,6 +414,10 @@ func _draw() -> void:
 	for w in walls:
 		draw_rect(Rect2(Vector2(w[0], w[1]) * TILE, Vector2(TILE, TILE)), Color("#5a5a5a"))
 
+	# Danger zones lie on the ground: under everything that moves
+	for id in monsters:
+		if monsters[id].cast != null:
+			_draw_danger_zone(monsters[id].cast)
 	for id in loot:
 		_draw_loot(loot[id])
 	for id in npcs:
@@ -421,6 +440,18 @@ func _draw() -> void:
 		var c: Color = f.color
 		c.a = 1.0 - t
 		draw_string(ThemeDB.fallback_font, pos, f.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, c)
+
+
+## A telegraphed attack: the outline shows where it will hit, the inner disc
+## grows and touches the outline at the moment of impact. Get out before that!
+func _draw_danger_zone(cast: Dictionary) -> void:
+	var center := Vector2(float(cast.x), float(cast.y)) * TILE
+	var radius := float(cast.radius) * TILE
+	var progress := clampf(1.0 - float(cast.remaining) / maxf(float(cast.duration), 0.01), 0.0, 1.0)
+	draw_circle(center, radius, Color(0.94, 0.27, 0.27, 0.18))
+	draw_circle(center, radius * progress, Color(0.94, 0.27, 0.27, 0.35))
+	draw_arc(center, radius, 0.0, TAU, 48, Color(1.0, 0.3, 0.3, 0.9), 2.0)
+	draw_string(ThemeDB.fallback_font, center + Vector2(-radius, -radius - 6), str(cast.name), HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 14, Color("#fca5a5"))
 
 
 func _entity_size(e: Dictionary) -> Vector2:
@@ -622,7 +653,7 @@ func _trigger_slot(slot: int) -> void:
 		_send("attack", {"target": target_id})
 		return
 	match str(ab.kind):
-		"damage":
+		"damage", "taunt":
 			if not monsters.has(target_id):
 				hud.show_notice("Select a monster first", Color.ORANGE)
 				return

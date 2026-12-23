@@ -12,6 +12,8 @@ package world
 //   - charge: if the target is between MinRange and Range away and in line
 //     of sight, the monster dashes next to it, hits for Power and applies
 //     Effect (typically a short stun). Punishes kiting and ranged pulls.
+//   - slam:   shows a danger zone of Radius under the target, then hits
+//     everyone still inside after CastTime seconds. See telegraph.go.
 //
 // Cooldowns reset when the monster evades or respawns: each fresh pull
 // starts with every ability ready, like a WoW boss reset.
@@ -19,6 +21,7 @@ package world
 const (
 	MonsterHowl   = "howl"
 	MonsterCharge = "charge"
+	MonsterSlam   = "slam"
 )
 
 // chargeStopDistance is how far from the target a charge ends (centre to
@@ -29,11 +32,13 @@ const chargeStopDistance = 0.9
 type MonsterAbility struct {
 	ID       string
 	Name     string
-	Kind     string // MonsterHowl or MonsterCharge
+	Kind     string // MonsterHowl, MonsterCharge or MonsterSlam
 	Cooldown float64
 	Range    float64
 	MinRange float64 // charge only
-	Power    int     // charge only: damage on impact
+	CastTime float64 // slam only: wind-up in seconds
+	Radius   float64 // slam only: size of the danger zone
+	Power    int     // charge and slam: damage on impact
 	Effect   *EffectSpec
 }
 
@@ -44,9 +49,9 @@ type MonsterAbilityUsed struct {
 	Name    string
 	Kind    string
 	Target  EntityID
-	From    Vec2 // where the monster was (charge start)
-	Pos     Vec2 // where the monster is now
-	Range   float64
+	From    Vec2    // where the monster was (charge start)
+	Pos     Vec2    // where the monster is now (slam: centre of the zone)
+	Range   float64 // slam: radius of the zone
 }
 
 // useMonsterAbility tries the monster's abilities in order and reports
@@ -62,6 +67,8 @@ func (w *World) useMonsterAbility(m *Monster, target *Player) bool {
 			used = w.howl(m, target, ab)
 		case MonsterCharge:
 			used = w.charge(m, target, ab)
+		case MonsterSlam:
+			used = w.startSlam(m, target, ab)
 		}
 		if used {
 			m.abilityReadyAt[ab.ID] = w.now + ab.Cooldown
